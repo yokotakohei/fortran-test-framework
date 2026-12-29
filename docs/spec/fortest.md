@@ -48,7 +48,7 @@ end module
 - **DISCOVER-2** A `subroutine` that is directly inside a module, has a name starting with `test_`, and has no arguments is a test. Fortran names are case-insensitive.
 - **DISCOVER-3** The module name must be taken from the `module` statement in the source. It may differ from the file name. One file may contain several modules.
 - **DISCOVER-4** Internal procedures, declarations inside an `interface`, and anything inside comments or strings must not be treated as tests.
-- **DISCOVER-5** A `test_*` procedure that cannot be called as a test must not be treated as a test, and must cause a warning. These are procedures with arguments, functions, `entry` statements, `module procedure` bodies, and procedures inside a `submodule` or outside a module. The procedures of DISCOVER-4 need no warning. The warning must include the file name and the line number.
+- **DISCOVER-5** A `test_*` procedure that cannot be called as a test must not be treated as a test, and must cause a warning. These are procedures with arguments, functions, `entry` statements, `module procedure` bodies, and procedures inside a `submodule` or outside a module. The same applies to the declaration `module subroutine test_*` without arguments in an `interface`, if the module that contains it has no body for it. The other procedures of DISCOVER-4 need no warning. The warning must include the file name and the line number.
 - **DISCOVER-6** If a target file contains a main program, with or without a `program` statement, generation must fail with an error that shows the file name. The error must advise the user to rewrite the program as a module procedure, or to rename the file so that it is not a target. A file that has the word `program` only in comments or strings must not be regarded as containing a main program.
 - **DISCOVER-7** Declarations written with continuation lines (`&`) must be read correctly.
 - **DISCOVER-8** Tests must be ordered by file name, and within a file by their order in the source. File names are compared by the code points of their characters. The order must not depend on the environment.
@@ -58,7 +58,9 @@ end module
 - **DISCOVER-12** If a target file cannot be read reliably, generation must fail with an error that shows the file name and the line number. This includes a line of the preprocessor (`#`), because the tests may depend on it, and a program unit whose end is not found.
 - **DISCOVER-13** An `include` line outside a procedure must cause a warning, because the included file is not examined.
 - **DISCOVER-14** Two modules with the same name in one directory must make generation fail with an error that shows both places. If only one of them were built, the tests of the other one would be missing.
-- **DISCOVER-15** A line for OpenMP (`!$ `) that seems to define a `test_*` procedure must cause a warning, because it is a comment without OpenMP.
+- **DISCOVER-15** Lines for OpenMP (`!$ `) that seem to define a `test_*` procedure must cause a warning, because they are comments without OpenMP. This must also be found if the statement is divided by continuation lines, some of which may be ordinary lines. If the source cannot be read with these lines, this must also cause a warning.
+- **DISCOVER-16** A file with the name of a target file in a subdirectory, at any depth, must cause a warning. Its tests must not be run. Subdirectories whose names start with `.`, the directory of `--build-dir`, and symbolic links to directories must not be examined. A subdirectory that cannot be read must cause a warning.
+- **DISCOVER-17** A module that contains tests and whose name starts with `fortest_` must make generation fail with an error that advises the user to rename it, because the generated program uses such names itself.
 
 ## Directive comments (DIRECTIVE)
 
@@ -145,7 +147,8 @@ The arguments of `assert_equal` and `assert_array_equal` must have the names and
 - **GENERATE-6** Tests with the same name in different modules must be called correctly.
 - **GENERATE-7** The generated code must conform to Fortran 2018. Lines must have at most 132 characters, and the number of continuation lines must be within the limit of the standard. The code must compile even with 1,000 tests.
 - **GENERATE-8** Once the file is generated, it must be possible to build and run the tests without Python.
-- **GENERATE-9** The exit code of `fortest generate` must be 0 if it succeeds, also with warnings, and 2 if it fails with an error. After an error, the existing file must be unchanged. All errors that are found must be shown, not only the first one. With `--check`, errors take precedence over the exit code 1 of GENERATE-4.
+- **GENERATE-9** The exit code of `fortest generate` must be 0 if it succeeds, also with warnings (except for GENERATE-10), and 2 if it fails with an error. After an error, the existing file must be unchanged. All errors that are found must be shown, not only the first one. With `--check`, errors take precedence over the exit code 1 of GENERATE-4.
+- **GENERATE-10** With `--strict`, a warning must be treated as an error: the exit code must be 2, and the file must not be written. All warnings must be shown. The option must be available for `fortest generate`, also together with `--check`, and for `fortest`, which must then neither build nor run.
 
 ## Execution (RUN)
 

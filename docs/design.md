@@ -227,3 +227,4 @@ Results change in the following cases. In each case, a failure that was missed b
 | Individual files and patterns cannot be specified | Use `--filter` |
 | A comment that starts with `!@` is a directive | Rewrite other comments of this form in test files |
 | A test file with lines of the preprocessor is an error | Move the conditional code to another file |
+| A test module whose name starts with `fortest_` is an error | Rename the module |

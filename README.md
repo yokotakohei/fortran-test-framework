@@ -335,9 +335,9 @@ All three examples produce identical test output, demonstrating fortest's build 
 fortest generate test/
 ```
 
-It creates `test/fortest_main.f90`. Add this file to your build and to your repository. The tests can then be built and run without Python. Run the command again after adding, renaming, or removing a test. In CI, `fortest generate --check test/` exits with 1 if the file is missing or outdated.
+It creates `test/fortest_main.f90`. Add this file to your build and to your repository. The tests can then be built and run without Python. Run the command again after adding, renaming, or removing a test. In CI, run `fortest generate --check --strict test/`. It exits with 1 if the file is missing or outdated, and with 2 if there is an error or a warning.
 
-The command finds the subroutines without arguments whose names start with `test_`, in the modules of the files `test_*.f90` and `module_test_*.f90` directly inside the directory. It shows a warning for each `test_*` procedure that it cannot run.
+The command finds the subroutines without arguments whose names start with `test_`, in the modules of the files `test_*.f90` and `module_test_*.f90` directly inside the directory. It shows a warning for each `test_*` procedure that it cannot run, and for each test file in a subdirectory. With `--strict`, a warning is an error. The names of test modules must not start with `fortest_`.
 
 Do not write `private` in test modules. The main program cannot call a private test, so the command stops with an error. If you need `private`, add `public :: test_name` for each test.
 
@@ -374,7 +374,7 @@ Options:
 ```
 
 ```bash
-fortest generate directory [--check]
+fortest generate directory [--check] [--strict]
 ```
 
 If your test directory itself has the name `generate`, write `fortest ./generate` to run its tests.
