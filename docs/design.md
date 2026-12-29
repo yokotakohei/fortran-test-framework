@@ -117,6 +117,8 @@ The exit code alone does not distinguish `error stop` from a runtime error, but 
 
 The runtime library of gfortran also contains the messages `Operating system error:` and `Internal Error:`. They have not been reproduced.
 
+`Error allocating ` counts only if a digit, the start of the size, follows directly. Users may write texts such as `Error allocating the work array` themselves. Every occurrence must be examined, because an error of the runtime library may follow such a text.
+
 ifx catches a segmentation fault by itself and ends with 174. It is distinguished from `error stop 174` by the presence of `forrtl: severe (174)`.
 
 The exit code is used to detect a signal only when `code` is not specified, because `error stop 139` ends with the same exit code as a segmentation fault. It is still necessary, because gfortran with `-fno-backtrace` prints no string for a segmentation fault.

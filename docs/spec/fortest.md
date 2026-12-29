@@ -100,7 +100,7 @@ A timeout is not the result of a test. It is a failure of the whole run (COMMAND
 - **RESULT-10** An `error_stop` test must be `ERROR` in the following cases. The first three apply even if `code` or `message` is specified.
   - It ended with `stop` and exit code 0.
   - The standard error has a line that starts with `Fortran runtime error:`, `Operating system error:`, `Internal Error:`, `forrtl: severe`, or `forrtl: error`.
-  - The standard error contains `Program received signal` or `Error allocating `.
+  - The standard error contains `Program received signal`, or `Error allocating ` directly followed by a digit.
   - `code` is not specified, and the exit code represents termination by a signal.
 - **RESULT-11** A procedure may call `call skip_test("reason")` to make its result `SKIP`. The call must take effect when the procedure runs to its end, also in `error_stop` and `x_fail` tests. If an assertion has already failed, `FAIL` must take precedence. After the call, the procedure must `return` by itself. If the test ends before its end after the call, it must be judged as if `skip_test` had not been called.
 - **RESULT-12** `stop` with a nonzero exit code must be treated in the same way as `error stop`, because some compilers give both the same exit code and the same output. `code` and `message` must be compared in the same way.
