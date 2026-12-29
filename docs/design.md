@@ -1,8 +1,8 @@
 # fortest design
 
-This document describes the redesign of fortest, not the current code. The behavior is specified in [`docs/spec/fortest.md`](spec/fortest.md).
+This document describes the design of fortest. The behavior is specified in [`docs/spec/fortest.md`](spec/fortest.md).
 
-"Must" marks a requirement, and "may" marks an option. A1 to A7 are defects of version 0.1.0, described and reproduced in [`fortest/tests/test_missed_failures.py`](../fortest/tests/test_missed_failures.py).
+"Must" marks a requirement, and "may" marks an option.
 
 ## Overview
 
@@ -18,16 +18,20 @@ The responsibilities are divided as follows.
 - **Python**: finds the tests and generates the main program. Calls the build system. Watches for a timeout. **It does not judge success or failure**, except when it stops the run because of a timeout.
 - **Fortran**: assertions, execution, judgment, summary, and exit code.
 
+With fpm, the command starts the executable directly instead of through `fpm test`. This allows it to stop the whole process group after a timeout, and to distinguish a failed build from a failed test.
+
 The generated file is kept in the repository, so `fpm test` and `ctest` work without Python. A file that was not regenerated is found by running `fortest generate --check` in CI.
 
 ## Fortran modules
 
 | Module | Role |
 |---|---|
-| `fortest_assertions` | Public assertion procedures. Keeps its current name |
+| `fortest_assertions` | Public assertion procedures. The name must not change (COMPAT-1) |
 | `fortest_comparison` | Procedures that compare values and convert them to strings. They must have no side effects |
 | `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping) |
 | `fortest_runner` | Receives the list of tests, and runs, judges, and summarizes them |
+
+The generated main program and `fortest_runner` must not use `print_summary`, which ends the program after a failure.
 
 Until the old command is removed, `fortest_comparison`, `fortest_state`, and `fortest_assertions` must be placed in the single file `module_fortest_assertions.f90`, because the old command compiles only that file. They must be split into separate files when the old command is removed. `fortest_runner` is not used by the old command, so it must be a separate file from the beginning.
 
@@ -63,7 +67,7 @@ If there are many tests, the registration must be divided into an internal proce
 2. For each test, the child writes "start" and "end" (number of assertions, number of failures, reason for skipping) to the temporary file. It must `close` the file after every write, so that the records survive abnormal termination.
 3. When the child ends, the parent reads the records. If a test has "start" but no "end", it ended before its end. **This is the same even if the exit code is 0.**
 4. If tests remain, the parent starts a child again from the next test.
-5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2).
+5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2). The records are written to temporary files in the directory of `--work-directory`.
 
 Normally one child process is enough, and the number increases only when a test terminates abnormally. `error_stop` tests work with the same mechanism, without special treatment.
 
@@ -86,16 +90,18 @@ The exit code alone does not distinguish `error stop` from a runtime error, but 
 
 ifx catches a segmentation fault by itself and ends with 174. It is distinguished from `error stop 174` by the presence of `forrtl: severe (174)`. That ifx prints this line for a segmentation fault must be confirmed during implementation.
 
+The exit code is used to detect a signal only when `code` is not specified, because `error stop 139` ends with the same exit code as a segmentation fault. It is still necessary, because gfortran with `-fno-backtrace` prints no string for a segmentation fault.
+
 This judgment depends on the output of the compiler. The strings must be gathered in one place in `fortest_runner`, and CI must check them with both gfortran and ifx.
 
 Notes:
 
-- `stop 1, quiet=.true.` must be used to end after a failure. With both compilers, it was confirmed to end with exit code 1 and without output to the standard error.
+- `stop 1` must be used to end after a failure. `quiet=` must not be used, because gfortran rejects it with `-std=f2008`, which users may choose for their whole project. `STOP 1` therefore appears on the standard error, and gfortran may add a note about floating-point exceptions.
 - `cmdstat` must be examined as well as `exitstat`. If the child was not started, it must be an internal error. `cmdstat` and `cmdmsg` must always be passed to `execute_command_line`. Without them, the parent stops when the call fails.
 - The names of temporary files must not collide in simultaneous runs. The time alone may collide, so the name must be changed until the file is opened with `status="new"`.
 - To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell. It has not been checked except on Linux.
 - The parent must `flush` the standard output before starting a child, so that the outputs of the parent and the child are not mixed.
-- An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by `TIMEOUT` of CTest. When CTest stops it, the name of the test is not known. The README must explain this.
+- An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by CTest. The test that was running is the last name shown on the standard output (RUN-12). Stopping only the parent leaves the child in the infinite loop, so the whole process group must be stopped. The README must explain this.
 
 ## Report file
 
@@ -126,8 +132,8 @@ Tabs and line breaks in values must be replaced with blanks. If JUnit XML is nee
 
 | Alternative | Reason for rejection |
 |---|---|
-| Keep the current method, and fix only the parsing and the handling of exit codes | It stays slow because every test is compiled separately, compiler flags in `fpm.toml` still have no effect, and ifx still does not work |
-| Python judges success from the output | This is the very cause of A1. The output of the tests is mixed in |
+| Compile a separate program for each test, by calling the compiler directly | It is slow, compiler flags in `fpm.toml` have no effect, and every compiler needs its own options |
+| Python judges success from the output | Failures are overlooked, because the output of the tests is mixed in, and a test that ends too early looks like a test without failures |
 | Run everything in one process | After abnormal termination the remaining tests are not run, and `stop` is not distinguished from success |
 | Use `fork` or signals of C | It is no longer Fortran only, and does not work on Windows |
 | Do not keep the generated file in the repository | Python becomes necessary to run the tests |
@@ -139,9 +145,12 @@ Results change in the following cases. In each case, a failure that was missed b
 | Change | Effect |
 |---|---|
 | An array that contains NaN is a failure | False successes disappear |
-| Strings that differ in trailing blanks are a failure | Use `trim` for a comparison that ignores blanks |
+| Strings that differ in trailing blanks are a failure, including arrays of strings | Use `trim` for a comparison that ignores blanks |
 | A test without assertions is a failure | `error_stop` tests are not affected |
 | A test that ends before its end is a failure | False successes disappear |
 | `fortest_main.f90` is necessary | The `fortest` command creates it automatically |
 | It does not work in a directory without a build system | Make it an fpm or CMake project |
 | A target file that contains a main program is an error | Rewrite it as a module procedure, or rename the file. Version 0.1.0 treats such a file as an `error stop` test: it fails if it ends normally, and succeeds if it terminates abnormally |
+| `print_summary` ends with exit code 1 after a failure | CI notices the failure. Pass `stop_on_failure=.false.` to keep the previous behavior |
+| The build must be configured | Add `add_executable` and `add_test` with CMake, or `[[test]]` with fpm if `auto-tests = false`. The README must show examples |
+| Individual files and patterns cannot be specified | Use `--filter` |

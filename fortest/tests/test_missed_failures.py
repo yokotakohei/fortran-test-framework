@@ -201,7 +201,7 @@ def count_assertions(directory: Path, declarations: str, statements: str) -> Ass
     if exit_code != 0:
         raise RuntimeError(f"The program was not built:\n{output}")
 
-    # Run it. The library always ends with exit code 0, so only the output is used.
+    # Run it. The exit code only tells that something failed, so the counts are used.
     _, output = run_command([str(executable)], directory)
     print(output)
 
@@ -301,6 +301,29 @@ def test_different_arrays_are_counted_as_failure(tmp_path: Path) -> None:
     assert counts == AssertionCounts(total=1, failed=1)
 
 
+def test_command_compiles_the_library(tmp_path: Path) -> None:
+    """
+    The fortest command can use the assertion library of this repository.
+    """
+    # Put the library where the command looks for modules. The command compiles only
+    # one file of the library, so all modules must be in that file.
+    source_directory: Path = tmp_path / "src"
+    source_directory.mkdir()
+    for source in ASSERTION_SOURCES:
+        shutil.copy(source, source_directory)
+
+    # Use an argument that the copy bundled with the command does not have. This
+    # confirms that the file of this repository is used.
+    exit_code = run_fortest(tmp_path, """
+    subroutine test_new_assertion()
+        call assert_equal(1.0, 1.5, "relative tolerance", rtol=0.5)
+    end subroutine
+""")
+
+    # The test must be compiled and must pass.
+    assert exit_code == 0
+
+
 # Defects of the fortest command.
 
 
@@ -342,10 +365,9 @@ def test_a2_error_stop_after_passing_assertion(tmp_path: Path) -> None:
 def test_a3_stop_before_failing_assertion(tmp_path: Path) -> None:
     """
     RESULT-4 A stop with exit code 0 before a failing assertion fails the test.
-
-    The passing assertion separates this defect from A7 (no assertion).
     """
-    # Run a test that stops normally before its end.
+    # Run a test that stops normally before its end. It has a passing assertion, so
+    # that it does not fail just because it has no assertion (A7).
     exit_code = run_fortest(tmp_path, """
     subroutine test_stops_before_assertion()
         logical :: is_stopping
@@ -415,10 +437,9 @@ def test_a4_failed_assertion_in_error_stop_test(tmp_path: Path) -> None:
 def test_a4_infinite_loop_in_error_stop_test(tmp_path: Path) -> None:
     """
     COMMAND-6 A timeout makes the whole run fail.
-
-    This test takes 30 seconds, the fixed time limit of the current version.
     """
-    # Run a test that never reaches the error stop.
+    # Run a test that never reaches the error stop. This takes 30 seconds, the fixed
+    # time limit of the current version.
     exit_code = run_fortest(tmp_path, """
     !@error_stop code=3
     subroutine test_error_stop_infinite_loop()
@@ -456,7 +477,6 @@ def test_a7_no_assertion(tmp_path: Path) -> None:
 # Defects of the assertion library.
 
 
-@known_defect("A5", "comparisons with NaN are always false, so no mismatch is found")
 @pytest.mark.parametrize("value_type", ["real", "complex"])
 @pytest.mark.parametrize("kind", ["real32", "real64"])
 def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
@@ -484,7 +504,6 @@ def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
     assert counts == AssertionCounts(total=1, failed=1)
 
 
-@known_defect("A6", "Fortran pads the shorter string with blanks before comparing")
 def test_a6_trailing_blanks(tmp_path: Path) -> None:
     """
     ASSERT-9 Strings that differ only in trailing blanks are not equal.
