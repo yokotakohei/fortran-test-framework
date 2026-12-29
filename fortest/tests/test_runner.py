@@ -40,14 +40,18 @@ WARNING_FLAGS: dict[str, list[list[str]]] = {
     "ifx": [["-stand", "f18", "-warn", "all"]],
 }
 
-# Sets of flags with which all cases are executed.
+# Sets of flags with which all cases are executed. With -g, the backtrace of gfortran
+# contains the names of procedures and files.
 OPTIMIZATION_FLAGS: dict[str, list[list[str]]] = {
-    "gfortran": [["-O0", "-fcheck=all"], ["-O2"]],
-    "ifx": [["-O0"], ["-O2"]],
+    "gfortran": [["-O0", "-g", "-fcheck=all"], ["-O2"]],
+    "ifx": [["-O0", "-g", "-traceback"], ["-O2"]],
 }
 
 # Exit code of the runtime error that occurs when a file does not exist.
 RUNTIME_ERROR_CODE: int = {"gfortran": 2, "ifx": 29}[COMPILER]
+
+# Exit code if the memory is not sufficient.
+ALLOCATION_ERROR_CODE: int = {"gfortran": 1, "ifx": 41}[COMPILER]
 
 # Upper limit for one compilation or execution.
 COMMAND_TIMEOUT_SECONDS: int = 120
@@ -153,6 +157,32 @@ CASES: list[Case] = [
          options=f'{ERROR_STOP}, error_stop_code=3, error_stop_message="is empty"'),
     Case("other_code_and_message", ['write (error_unit, "(A)") "disk is full"', "error stop 4"], "FAIL", code=4,
          options=f'{ERROR_STOP}, error_stop_code=3, error_stop_message="is full"'),
+    # The text that the runtime library adds is not the message of the test.
+    *[
+        Case(f"library_text_{number}", [*statements, "error stop 3"], "FAIL", code=3,
+             options=f'{ERROR_STOP}, error_stop_code=3, error_stop_message="{message}"', message=message)
+        for number, (statements, message) in enumerate([
+            ([], "test_library_text_0"),
+            ([], "sample.f90"),
+            ([], "ERROR"),
+            ([], "STOP"),
+            ([], "Error"),
+            ([], "Backtrace"),
+            (["call cause_invalid_operation()"], "IEEE"),
+        ])
+    ],
+    Case("library_text_of_stop", ["stop 3"], "FAIL", code=3, options=f'{ERROR_STOP}, error_stop_message="STOP"'),
+    # The text of the test is kept, also if it looks similar.
+    *[
+        Case(f"kept_text_{number}", [f'write (error_unit, "(A)") {text}', "error stop 3"], "PASS", code=3,
+             options=f'{ERROR_STOP}, error_stop_message="{message}"')
+        for number, (text, message) in enumerate([
+            ('"the ERROR STOP was expected"', "ERROR STOP was"),
+            ('"# comment"', "# comment"),
+            ('achar(9) // "at the end"', "at the end"),
+            ('"first" // new_line("a") // "second"', "second"),
+        ])
+    ],
     # The shell uses 126 and 127 for programs that were not started.
     Case("code_126", ["error stop 126"], "PASS", code=126, options=f"{ERROR_STOP}, error_stop_code=126"),
     Case("code_127", ["error stop 127"], "PASS", code=127, options=f"{ERROR_STOP}, error_stop_code=127"),
@@ -169,6 +199,12 @@ CASES: list[Case] = [
     Case("expected_stop_is_segmentation_fault", ["call cause_segmentation_fault()"], "ERROR", code="any",
          options=ERROR_STOP),
     Case("expected_stop_is_abort", ["call raise_signal(6_c_int)"], "ERROR", code=134, options=ERROR_STOP),
+    Case("expected_code_is_abort", ["call raise_signal(6_c_int)"], "ERROR", code=134,
+         options=f"{ERROR_STOP}, error_stop_code=134"),
+    Case("expected_stop_is_termination", ["call raise_signal(15_c_int)"], "ERROR", code="any", options=ERROR_STOP),
+    Case("expected_stop_is_allocation", ["call allocate_too_much()"], "ERROR", code="any", options=ERROR_STOP),
+    Case("expected_code_is_allocation", ["call allocate_too_much()"], "ERROR", code="any",
+         options=f"{ERROR_STOP}, error_stop_code={ALLOCATION_ERROR_CODE}"),
     # No runtime library can write a message for this signal.
     Case("expected_stop_is_kill", ["call raise_signal(9_c_int)"], "ERROR", code=137, options=ERROR_STOP),
     Case("expected_code_of_signal", ["error stop 137"], "PASS", code=137,
@@ -183,6 +219,13 @@ CASES: list[Case] = [
             ("text Program received signal SIGSEGV", "ERROR"),
             ("text Fortran runtime error: text", "PASS"),
             ("text forrtl: severe", "PASS"),
+            ("Operating system error: text", "ERROR"),
+            ("Internal Error: text", "ERROR"),
+            ("forrtl: error (78): text", "ERROR"),
+            ("In file 'a.f90', around line 6: Error allocating 8 bytes", "ERROR"),
+            ("text Operating system error: text", "PASS"),
+            ("text Internal Error: text", "PASS"),
+            ("text forrtl: error", "PASS"),
         ])
     ],
 
@@ -300,6 +343,11 @@ SAMPLES: dict[str, list[Case]] = {
     ],
     # The child fails after the end of its last test.
     "failure_at_exit": [Case("one", ["call fail_at_exit()", PASSING], "")],
+    # RUN-13 No file of the run is in the current directory.
+    "other_directory": [
+        Case("one", ['call execute_command_line("ls -d fortest-* > /dev/null 2>&1", exitstat=unit)',
+                     'call assert_true(unit /= 0, "nothing in the current directory")'], "PASS", 1),
+    ],
     "empty": [],
     "unknown_compiler": [Case("one", [PASSING], "", options='x_fail="reason", x_fail_compiler="gfotran"')],
     "unknown_skip_compiler": [Case("one", [PASSING], "", options='skip="reason", skip_compiler="gcc"')],
@@ -445,6 +493,21 @@ contains
 
         call c_f_pointer(transfer(8_c_intptr_t, c_null_ptr), invalid)
         invalid = 1
+    end subroutine
+
+    subroutine cause_invalid_operation()
+        real, volatile :: zero
+
+        zero = 0.0
+        zero = zero / zero
+    end subroutine
+
+    subroutine allocate_too_much()
+        integer, allocatable :: large(:)
+
+        allocate (large(100000000000000000_c_int64_t))
+        large(1) = 1
+        print *, large(1)
     end subroutine
 
     subroutine run_shell(command)
@@ -887,23 +950,42 @@ def test_color(executable: Path, tmp_path: Path, arguments: list[str]) -> None:
 
 def test_work_directory(executable: Path, tmp_path: Path) -> None:
     """
-    RUN-13 Temporary files are placed in the current directory or in --work-directory.
+    RUN-13 Temporary files are placed in --work-directory, whose name may be unusual.
     """
-    # Nothing can be written in the current directory.
     current: Path = tmp_path / "current"
-    current.mkdir(mode=0o555)
+    current.mkdir()
     other: Path = tmp_path / "it's $HOME \"other\""
     other.mkdir()
+
+    # The test itself looks for files in the current directory. It fails without the option.
+    assert execute(executable, current, sample="other_directory").exit_code == 1
+    run = execute(executable, current, "--work-directory", str(other), sample="other_directory")
+    assert run.exit_code == 0, run.output + run.error_output
+
+    # Nothing remains in either directory.
+    assert list_temporary_files(current) == []
+    assert list(other.iterdir()) == []
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root can write in a directory without write permission",
+)
+def test_unwritable_directory(executable: Path, tmp_path: Path) -> None:
+    """
+    RUN-13 The current directory need not be writable with --work-directory.
+    """
+    current: Path = tmp_path / "current"
+    current.mkdir(mode=0o555)
     arguments: list[str] = ["--filter", "test_other.", "--report", str(tmp_path / "report.tsv")]
 
     # Without another directory, the run is impossible.
     assert execute(executable, current, *arguments, report_name="").exit_code == 2
 
-    # With another directory, the tests are executed, and nothing remains.
-    run = execute(executable, current, *arguments, "--work-directory", str(other), report_name="")
+    # With another directory, the tests are executed.
+    run = execute(executable, current, *arguments, "--work-directory", str(tmp_path), report_name="")
     assert run.exit_code == 1, run.error_output
     assert "[FAIL] " in re.sub(r"\x1b\[[0-9;]*m", "", run.output)
-    assert list(other.iterdir()) == []
 
 
 def test_unusual_path(executable: Path, tmp_path: Path) -> None:
