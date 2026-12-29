@@ -30,12 +30,13 @@ The generated file is kept in the repository, so `fpm test` and `ctest` work wit
 |---|---|
 | `fortest_assertions` | Public assertion procedures. The name must not change (COMPAT-1) |
 | `fortest_comparison` | Procedures that compare values and convert them to strings. They must have no side effects |
-| `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping), the record file, and whether the output is colored |
+| `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping), and the record file |
+| `fortest_ansi` | ANSI escape sequences that color the output, and whether they are used |
 | `fortest_runner` | Receives the list of tests, and runs, judges, and summarizes them |
 
 The generated main program and `fortest_runner` must not use `print_summary`, which ends the program after a failure.
 
-Until the old command is removed, `fortest_comparison`, `fortest_state`, and `fortest_assertions` must be placed in the single file `module_fortest_assertions.f90`, because the old command compiles only that file. They must be split into separate files when the old command is removed. `fortest_runner` is not used by the old command, so it must be a separate file from the beginning.
+Until the old command is removed, `fortest_comparison`, `fortest_ansi`, `fortest_state`, and `fortest_assertions` must be placed in the single file `module_fortest_assertions.f90`, because the old command compiles only that file. They must be split into separate files when the old command is removed. `fortest_runner` is not used by the old command, so it must be a separate file from the beginning.
 
 The assertion procedures are similar for each type. Comparison (such as `is_close`) and conversion to strings must be gathered into generic procedures, so that each assertion only compares and records.
 

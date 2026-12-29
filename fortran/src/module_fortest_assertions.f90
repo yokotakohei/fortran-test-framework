@@ -392,7 +392,83 @@ contains
 end module fortest_comparison
 
 
-!> State of the running test, its records, and the colors of the output.
+!> ANSI escape sequences that color the output.
+module fortest_ansi
+    implicit none
+    private
+
+    public :: set_color_enabled
+    public :: color_red
+    public :: color_green
+    public :: color_yellow
+    public :: color_reset
+
+    !> Whether the output is colored.
+    logical :: is_color_enabled = .true.
+
+contains
+
+    !> Enable or disable the colors of the output.
+    subroutine set_color_enabled(is_enabled)
+        !> Whether the output is colored.
+        logical, intent(in) :: is_enabled
+
+        ! The functions below use this setting.
+        is_color_enabled = is_enabled
+    end subroutine
+
+
+    !> Get the text that starts red output.
+    function color_red() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("31")
+    end function
+
+
+    !> Get the text that starts green output.
+    function color_green() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("32")
+    end function
+
+
+    !> Get the text that starts yellow output.
+    function color_yellow() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("33")
+    end function
+
+
+    !> Get the text that ends colored output.
+    function color_reset() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("0")
+    end function
+
+
+    !> Get an ANSI escape sequence for the display.
+    function get_escape_sequence(code) result(sequence)
+        !> Number of the attribute.
+        character(len=*), intent(in) :: code
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        ! Only this function depends on the setting.
+        sequence = ""
+        if (is_color_enabled) sequence = achar(27) // "[" // code // "m"
+    end function
+end module fortest_ansi
+
+
+!> State of the running test, and its records.
 module fortest_state
     use, intrinsic :: iso_fortran_env, only : error_unit, int32
     implicit none
@@ -410,11 +486,6 @@ module fortest_state
     public :: get_skip_reason
     public :: append_record
     public :: record_error_text
-    public :: set_color_enabled
-    public :: color_red
-    public :: color_green
-    public :: color_yellow
-    public :: color_reset
 
     !> Message on the standard error if a record cannot be written.
     character(len=*), parameter :: record_error_text = "fortest: internal error: a record cannot be written"
@@ -435,8 +506,6 @@ module fortest_state
     character(len=:), allocatable :: skip_reason
     !> File for the records. If it is not allocated, nothing is recorded.
     character(len=:), allocatable :: record_path
-    !> Whether the output is colored.
-    logical :: is_color_enabled = .true.
 
 contains
 
@@ -578,65 +647,6 @@ contains
         write (error_unit, "(A)") record_error_text
         error stop 2
     end subroutine
-
-
-    !> Enable or disable the colors of the output.
-    subroutine set_color_enabled(is_enabled)
-        !> Whether the output is colored.
-        logical, intent(in) :: is_enabled
-
-        ! The functions below use this setting.
-        is_color_enabled = is_enabled
-    end subroutine
-
-
-    !> Get the text that starts red output.
-    function color_red() result(sequence)
-        !> ANSI escape sequence, or an empty string without colors.
-        character(len=:), allocatable :: sequence
-
-        sequence = get_escape_sequence("31")
-    end function
-
-
-    !> Get the text that starts green output.
-    function color_green() result(sequence)
-        !> ANSI escape sequence, or an empty string without colors.
-        character(len=:), allocatable :: sequence
-
-        sequence = get_escape_sequence("32")
-    end function
-
-
-    !> Get the text that starts yellow output.
-    function color_yellow() result(sequence)
-        !> ANSI escape sequence, or an empty string without colors.
-        character(len=:), allocatable :: sequence
-
-        sequence = get_escape_sequence("33")
-    end function
-
-
-    !> Get the text that ends colored output.
-    function color_reset() result(sequence)
-        !> ANSI escape sequence, or an empty string without colors.
-        character(len=:), allocatable :: sequence
-
-        sequence = get_escape_sequence("0")
-    end function
-
-
-    !> Get an ANSI escape sequence for the display.
-    function get_escape_sequence(code) result(sequence)
-        !> Number of the attribute.
-        character(len=*), intent(in) :: code
-        !> ANSI escape sequence, or an empty string without colors.
-        character(len=:), allocatable :: sequence
-
-        ! Only this function depends on the setting.
-        sequence = ""
-        if (is_color_enabled) sequence = achar(27) // "[" // code // "m"
-    end function
 end module fortest_state
 
 
@@ -646,9 +656,9 @@ end module fortest_state
 !> A failed assertion also shows the reason, and the test continues.
 module fortest_assertions
     use, intrinsic :: iso_fortran_env, only : int8, int16, int32, int64, real32, real64
+    use fortest_ansi, only : color_green, color_red, color_reset
     use fortest_comparison, only : is_close, is_nan, is_same_string, is_valid_tolerance, to_string
-    use fortest_state, only : color_green, color_red, color_reset, get_failed_count, get_passed_count, &
-        record_assertion, request_skip, reset_state
+    use fortest_state, only : get_failed_count, get_passed_count, record_assertion, request_skip, reset_state
     implicit none
     private
 

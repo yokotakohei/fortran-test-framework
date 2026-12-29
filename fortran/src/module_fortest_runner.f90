@@ -4,9 +4,9 @@
 module fortest_runner
     use, intrinsic :: ieee_exceptions, only : ieee_all, ieee_set_flag
     use, intrinsic :: iso_fortran_env, only : compiler_version, error_unit, int64, output_unit
-    use fortest_state, only : append_record, color_green, color_red, color_reset, color_yellow, &
-        get_skip_reason, get_test_check_count, get_test_failure_count, is_skip_requested, &
-        record_error_text, set_color_enabled, start_test
+    use fortest_ansi, only : color_green, color_red, color_reset, color_yellow, set_color_enabled
+    use fortest_state, only : append_record, get_skip_reason, get_test_check_count, get_test_failure_count, &
+        is_skip_requested, record_error_text, start_test
     implicit none
     private
 
