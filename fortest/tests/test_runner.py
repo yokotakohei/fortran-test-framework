@@ -585,9 +585,18 @@ class Run:
         Lines of the report without the header, or None if there is no report
     """
     exit_code: int
-    output: str
-    error_output: str
-    report: list[list[str]] | None = field(default=None)
+    output: str = field(repr=False)
+    error_output: str = field(repr=False)
+    report: list[list[str]] | None = field(default=None, repr=False)
+
+    @property
+    def excerpt(self) -> str:
+        """
+        End of both outputs, for the message of a failed test.
+
+        The whole outputs have many megabytes, and many tests may fail at once.
+        """
+        return f"{self.output[-2000:]}\n{self.error_output[-2000:]}"
 
 
 @pytest.fixture(scope="module", params=OPTIMIZATION_FLAGS[COMPILER], ids=" ".join)
@@ -767,7 +776,7 @@ def test_result(executable: Path, full_run: Run, tmp_path: Path, name: str) -> N
     RESULT-1 to RESULT-14 Each test has the required result among others and alone.
     """
     # The result among all others.
-    assert full_run.report is not None, full_run.error_output
+    assert full_run.report is not None, full_run.excerpt
     rows = [row for row in full_run.report if row[0] == name]
     assert len(rows) == 1
     check_row(rows[0], name, EXPECTED[name])
@@ -775,7 +784,7 @@ def test_result(executable: Path, full_run: Run, tmp_path: Path, name: str) -> N
     # RUN-3 The filter also selects longer names that contain this one.
     selected: list[str] = [other for other in EXPECTED if name in other]
     run = execute(executable, tmp_path, "--filter", name)
-    assert run.report is not None, run.error_output
+    assert run.report is not None, run.excerpt
     assert [row[0] for row in run.report] == selected
     for row in run.report:
         check_row(row, row[0], EXPECTED[row[0]])
@@ -927,7 +936,7 @@ def test_damaged_records(executable: Path, tmp_path: Path, sample: str, reason: 
     run = execute(executable, tmp_path, sample=sample)
 
     # The run is not reported as a success or an ordinary failure.
-    assert run.exit_code == 2, run.output
+    assert run.exit_code == 2, run.excerpt
     assert reason in run.error_output
     assert run.report is None
     assert list_temporary_files(tmp_path) == []
@@ -997,7 +1006,7 @@ def test_work_directory(executable: Path, tmp_path: Path) -> None:
     # The test itself looks for files in the current directory. It fails without the option.
     assert execute(executable, current, sample="other_directory").exit_code == 1
     run = execute(executable, current, "--work-directory", str(other), sample="other_directory")
-    assert run.exit_code == 0, run.output + run.error_output
+    assert run.exit_code == 0, run.excerpt
 
     # Nothing remains in either directory.
     assert list_temporary_files(current) == []
@@ -1021,7 +1030,7 @@ def test_unwritable_directory(executable: Path, tmp_path: Path) -> None:
 
     # With another directory, the tests are executed.
     run = execute(executable, current, *arguments, "--work-directory", str(tmp_path), report_name="")
-    assert run.exit_code == 1, run.error_output
+    assert run.exit_code == 1, run.excerpt
     assert "[FAIL] " in re.sub(r"\x1b\[[0-9;]*m", "", run.output)
 
 
@@ -1037,7 +1046,7 @@ def test_unusual_path(executable: Path, tmp_path: Path) -> None:
     # Start it by its absolute path, and by a relative one.
     for shown_path in [str(copy), "./my sample.exe"]:
         run = execute(copy, directory, "--filter", "test_final_", shown_path=shown_path)
-        assert run.exit_code == 1, run.error_output
+        assert run.exit_code == 1, run.excerpt
         assert run.report is not None and [row[1] for row in run.report] == ["ERROR"] * 3
 
 
@@ -1062,7 +1071,7 @@ def test_simultaneous_runs(executable: Path, tmp_path: Path) -> None:
     # Every run has exactly its own results.
     for pattern, run in zip(patterns, runs):
         cases = {name: case for name, case in EXPECTED.items() if pattern in name}
-        assert run.report is not None, run.error_output
+        assert run.report is not None, run.excerpt
         assert [row[0] for row in run.report] == list(cases)
         for row in run.report:
             check_row(row, row[0], cases[row[0]])

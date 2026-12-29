@@ -42,9 +42,10 @@ module fortest_runner
     !> Starts of lines with which gfortran (the first three) and ifx report a runtime error or a signal.
     character(len=*), parameter :: error_line_starts(5) = [character(len=23) :: "Fortran runtime error:", &
         "Operating system error:", "Internal Error:", "forrtl: severe", "forrtl: error"]
-    !> Texts inside a line with which gfortran reports a signal, and an allocation without enough memory.
-    character(len=*), parameter :: error_texts(2) = [character(len=24) :: "Program received signal", &
-        "Error allocating"]
+    !> Text inside a line with which gfortran reports a signal.
+    character(len=*), parameter :: signal_text = "Program received signal"
+    !> Text with which gfortran reports an allocation without enough memory. The size follows.
+    character(len=*), parameter :: allocation_text = "Error allocating "
     !> Starts of lines that gfortran adds when a program stops.
     character(len=*), parameter :: added_line_starts(3) = [character(len=62) :: "Error termination.", &
         "Could not print backtrace:", "Note: The following floating-point exceptions are signalling:"]
@@ -1182,6 +1183,8 @@ contains
         !> Whether a text of a runtime library was found.
         logical :: is_true
         integer :: number
+        integer(int64) :: found
+        integer(int64) :: next
 
         ! These texts stand at the start of the first line or of another one.
         is_true = .false.
@@ -1190,9 +1193,18 @@ contains
             if (index(error_output, achar(10) // trim(error_line_starts(number))) > 0) is_true = .true.
         end do
 
-        ! These texts are followed by a blank and the name of the signal or the size.
-        do number = 1, size(error_texts)
-            if (index(error_output, trim(error_texts(number)) // " ") > 0) is_true = .true.
+        ! This text can stand anywhere in a line.
+        if (index(error_output, signal_text) > 0) is_true = .true.
+
+        ! A test may write a similar text itself, but without the size. Examine every occurrence,
+        ! because the text of the runtime library may follow that of the test.
+        next = 1
+        do while (next <= len(error_output, int64))
+            found = index(error_output(next:), allocation_text, kind=int64)
+            if (found == 0) exit
+            next = next + found - 1 + len(allocation_text)
+            if (next > len(error_output, int64)) exit
+            if (scan(error_output(next:next), "0123456789") == 1) is_true = .true.
         end do
     end function
 
