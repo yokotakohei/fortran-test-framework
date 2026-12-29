@@ -52,6 +52,7 @@ end module
 - **DISCOVER-7** Declarations written with continuation lines (`&`) must be read correctly.
 - **DISCOVER-8** Tests must be ordered by file name, and within a file by their order in the source. The order must not depend on the environment.
 - **DISCOVER-9** Finding no test must be an error.
+- **DISCOVER-10** If a target procedure is `private` and cannot be called from the main program, generation must fail with an error that shows the file name and the line number. This must be determined from the `private` statement, `private :: name`, `public :: name`, and the `public` statement. The README must recommend not writing `private` in test modules.
 
 ## Directive comments (DIRECTIVE)
 
@@ -65,6 +66,11 @@ A directive is written as `!@name` in the consecutive comments immediately befor
 - **DIRECTIVE-6** An unknown directive, including a misspelled one, must make generation fail with an error. It must not be silently ignored.
 - **DIRECTIVE-7** The first line of the `!>` comment must be shown in the results as the description of the test. Without such a comment, only the procedure name must be shown.
 - **DIRECTIVE-8** A procedure with `error_stop` in its name must be treated as if it had `!@error_stop`, even without the directive. This keeps compatibility with earlier versions.
+- **DIRECTIVE-9** Several directives must be handled in the following order.
+  1. If there is a `skip` whose condition holds, the test must not be executed, regardless of the other directives.
+  2. `PASS`, `FAIL`, or `ERROR` must be determined according to `error_stop`.
+  3. If there is an `x_fail` whose condition holds, that result must be changed to `X_FAIL` or `X_PASS`.
+- **DIRECTIVE-10** The same directive may be written more than once only with different `compiler` conditions. If two or more of them can hold at the same time, including a pair with and without a condition, generation must fail with an error. There must be at most one `error_stop`.
 
 ## Results (RESULT)
 
@@ -90,11 +96,12 @@ A timeout is not the result of a test. It is a failure of the whole run (COMMAND
 - **RESULT-7** The reasons of `X_FAIL` and `SKIP` must be shown.
 - **RESULT-8** An `error_stop` test must be `PASS` if it ends before its end and has no failed assertion. If it runs to its end, it must be `FAIL`. It may have no assertions.
 - **RESULT-9** If `error_stop` has `code` or `message`, the test must be `PASS` only if they also match.
-- **RESULT-10** An `error_stop` test must be `ERROR` in the following cases, even if `code` or `message` is specified (A4).
+- **RESULT-10** An `error_stop` test must be `ERROR` in the following cases (A4). The first three apply even if `code` or `message` is specified.
   - It ended with `stop` and exit code 0.
   - The standard error has a line that starts with `Fortran runtime error:` or `forrtl: severe`.
-  - The standard error contains `Program received signal`, or the exit code represents termination by a signal.
-- **RESULT-11** A procedure may call `call skip_test("reason")` to make its result `SKIP`. If an assertion has already failed, `FAIL` must take precedence. After the call, the procedure must `return` by itself.
+  - The standard error contains `Program received signal`.
+  - `code` is not specified, and the exit code represents termination by a signal.
+- **RESULT-11** A procedure may call `call skip_test("reason")` to make its result `SKIP`. The call must take effect when the procedure runs to its end, also in `error_stop` and `x_fail` tests. If an assertion has already failed, `FAIL` must take precedence. After the call, the procedure must `return` by itself. If the test ends before its end after the call, it must be judged as if `skip_test` had not been called.
 
 RESULT-10 depends on the output of the compiler's runtime library, so a runtime error may be missed with an unknown compiler. The README must recommend adding `code` or `message` to `error_stop`.
 
@@ -116,6 +123,7 @@ The order and the names of the arguments must be the same as in version 0.1.0 (`
 - **ASSERT-12** `assert_nan(actual, test_name)` must succeed only for NaN. It must accept `real32` and `real64` scalars.
 - **ASSERT-13** `assert_true` and `assert_false` must be the same as in version 0.1.0.
 - **ASSERT-14** A negative or NaN `tol` or `rtol` must make the assertion fail, and this reason must be shown.
+- **ASSERT-15** If an assertion has failed, `print_summary` must end the program with exit code 1 after showing the counts. With the argument `stop_on_failure=.false.`, it must return instead.
 
 ## Generation (GENERATE)
 
@@ -140,25 +148,32 @@ This section specifies the behavior of the main program of the tests, which is t
 - **RUN-6** An unknown argument must result in exit code 2.
 - **RUN-7** If the environment variable `NO_COLOR` is set or `--no-color` is given, the output must not be colored.
 - **RUN-8** `--report <file>` must write all results in a machine-readable form. The format is described in "Report file" of the design.
-- **RUN-9** Temporary files used for the run must not remain, whether it succeeds or fails. Simultaneous runs in the same directory must not affect each other.
+- **RUN-9** Temporary files used for the run must not remain, whether it succeeds or fails, except when the main program itself is stopped from outside. Simultaneous runs in the same directory must not affect each other.
 - **RUN-10** The program must work even if the path of the executable contains blanks.
-- **RUN-11** `--record <file>` must write the "start" and "end" records, described in "Detecting abnormal termination" of the design, to the file, and must leave the file in place.
+- **RUN-11** Withdrawn.
+- **RUN-12** Before each test starts, `module_name.procedure_name` must be shown on the standard output and flushed. After a timeout or abnormal termination, the last name shown is the test that was running.
+- **RUN-13** `--work-directory <directory>` must specify where temporary files are placed. If it is omitted, they must be placed in the current directory.
+- **RUN-14** If the file of `--report` already exists, it must be deleted before the first test is executed, so that a previous result is not mistaken for the current one when the run is stopped.
 
 ## The `fortest` command (COMMAND)
 
 - **COMMAND-1** `fortest [directory]` must generate, build, and run in sequence. If the directory is omitted, the target must be `test`.
-- **COMMAND-2** Building and running must be left to the standard commands of the build system that is found. fortest must not call the compiler directly.
-
-  | Found | Executed |
-  |---|---|
-  | `fpm.toml` | `fpm test fortest_main -- <arguments>` |
-  | `CMakeLists.txt` | `cmake --build <build directory>`, and then `ctest` |
-
-- **COMMAND-3** If the build fails, the command must show its output and end with a nonzero exit code. It must not run the result of a previous build.
+- **COMMAND-2** Building must be left to the standard commands of the build system that is found. fortest must not call the compiler directly.
+  - **`fpm.toml` is found**: the command must run `fpm test fortest_main --runner "echo fortest-executable:"`. This only builds, and shows the location of the executable as `fortest-executable: <path>`. The command must then start that executable directly, in the directory of the project. If the build fails, this line is not shown and the exit code is 1.
+  - **`CMakeLists.txt` is found**: the command must run `cmake --build <build directory>`, and then `ctest --test-dir <build directory> --output-on-failure --timeout <seconds>`.
+- **COMMAND-3** If the build fails, the command must show its output, and the exit code must be 2. It must not run the result of a previous build.
 - **COMMAND-4** If no build system is found, the command must show how to use `fortest generate`, and the exit code must be 2.
 - **COMMAND-5** `--compiler` and `--flag` must be passed to fpm. With CMake, the command must show that they are not available, and the exit code must be 2, because they are determined at configuration time.
-- **COMMAND-6** When `--timeout seconds` has passed, the command must stop the run including its child processes, show the name of the test that was running and that some tests have not been executed, and end with exit code 1. The same applies if the test that timed out is an `x_fail` test. The default must be 300 seconds, and the build time must not be included. The command must learn which test was running from the file of RUN-11, and must delete that file.
-- **COMMAND-7** The exit code must be the same as in RUN-1.
+- **COMMAND-6** When `--timeout seconds` has passed, the command must stop the run including its child processes, and end with exit code 1. The same applies if the test that timed out is an `x_fail` test. The default must be 300 seconds, and the build time must not be included. The number of tests and the file of `--report` are not produced, and the command must say so.
+  - With fpm, the command must start the main program in a new process group and stop the whole group. It must pass a temporary directory with `--work-directory`, and delete it at the end.
+  - With CMake, CTest stops the run including its child processes.
+  - The test that was running is known from the output of RUN-12.
+- **COMMAND-7** With fpm, the command must return the exit code of the main program unchanged. With CMake, it must return 1 if `ctest` fails.
+- **COMMAND-8** `--filter`, `--list`, `--report`, `--no-isolation`, and `--no-color` must be passed to the main program with fpm. They are not available with CMake, so the command must show how to start the executable directly, and the exit code must be 2.
+- **COMMAND-9** Arguments must be handled as follows.
+  - Individual files and patterns are not accepted. If one is given, the command must refer to `--filter`, and the exit code must be 2.
+  - `--build-dir` must be the build directory of CMake. The default must be `build`. If it is given with fpm, the exit code must be 2.
+  - `-v` must show the commands that are executed. `--version` must be the same as in version 0.1.0.
 
 ## Compatibility (COMPAT)
 

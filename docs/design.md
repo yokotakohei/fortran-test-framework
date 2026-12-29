@@ -29,6 +29,8 @@ The generated file is kept in the repository, so `fpm test` and `ctest` work wit
 | `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping) |
 | `fortest_runner` | Receives the list of tests, and runs, judges, and summarizes them |
 
+The generated main program and `fortest_runner` must not use `print_summary`, which ends the program after a failure.
+
 Until the old command is removed, `fortest_comparison`, `fortest_state`, and `fortest_assertions` must be placed in the single file `module_fortest_assertions.f90`, because the old command compiles only that file. They must be split into separate files when the old command is removed. `fortest_runner` is not used by the old command, so it must be a separate file from the beginning.
 
 The assertion procedures are similar for each type. Comparison (such as `is_close`) and conversion to strings must be gathered into generic procedures, so that each assertion only compares and records.
@@ -63,7 +65,7 @@ If there are many tests, the registration must be divided into an internal proce
 2. For each test, the child writes "start" and "end" (number of assertions, number of failures, reason for skipping) to the temporary file. It must `close` the file after every write, so that the records survive abnormal termination.
 3. When the child ends, the parent reads the records. If a test has "start" but no "end", it ended before its end. **This is the same even if the exit code is 0.**
 4. If tests remain, the parent starts a child again from the next test.
-5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2).
+5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2). The records are written to temporary files in the directory of `--work-directory`.
 
 Normally one child process is enough, and the number increases only when a test terminates abnormally. `error_stop` tests work with the same mechanism, without special treatment.
 
@@ -86,6 +88,8 @@ The exit code alone does not distinguish `error stop` from a runtime error, but 
 
 ifx catches a segmentation fault by itself and ends with 174. It is distinguished from `error stop 174` by the presence of `forrtl: severe (174)`. That ifx prints this line for a segmentation fault must be confirmed during implementation.
 
+The exit code is used to detect a signal only when `code` is not specified, because `error stop 139` ends with the same exit code as a segmentation fault. It is still necessary, because gfortran with `-fno-backtrace` prints no string for a segmentation fault.
+
 This judgment depends on the output of the compiler. The strings must be gathered in one place in `fortest_runner`, and CI must check them with both gfortran and ifx.
 
 Notes:
@@ -95,7 +99,7 @@ Notes:
 - The names of temporary files must not collide in simultaneous runs. The time alone may collide, so the name must be changed until the file is opened with `status="new"`.
 - To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell. It has not been checked except on Linux.
 - The parent must `flush` the standard output before starting a child, so that the outputs of the parent and the child are not mixed.
-- An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by `TIMEOUT` of CTest. When CTest stops it, the name of the test is not known. The README must explain this.
+- An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by CTest. The test that was running is the last name shown on the standard output (RUN-12). Stopping only the parent leaves the child in the infinite loop, so the whole process group must be stopped. The README must explain this.
 
 ## Report file
 
@@ -145,3 +149,6 @@ Results change in the following cases. In each case, a failure that was missed b
 | `fortest_main.f90` is necessary | The `fortest` command creates it automatically |
 | It does not work in a directory without a build system | Make it an fpm or CMake project |
 | A target file that contains a main program is an error | Rewrite it as a module procedure, or rename the file. Version 0.1.0 treats such a file as an `error stop` test: it fails if it ends normally, and succeeds if it terminates abnormally |
+| `print_summary` ends with exit code 1 after a failure | CI notices the failure. Pass `stop_on_failure=.false.` to keep the previous behavior |
+| The build must be configured | Add `add_executable` and `add_test` with CMake, or `[[test]]` with fpm if `auto-tests = false`. The README must show examples |
+| Individual files and patterns cannot be specified | Use `--filter` |
