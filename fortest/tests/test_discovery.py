@@ -68,7 +68,7 @@ def test_target_files(tmp_path: Path) -> None:
     DISCOVER-1, DISCOVER-8 Only the target files are read, in the order of their names.
     """
     # Every module is named after its file. The files are not written in order.
-    files = ["test_b", "module_test_a", "test_a", "test_B", "helper", "my_test_c", "module_testing"]
+    files = ["test_b", "module_test_a", "test_a", "test_C", "helper", "my_test_c", "module_testing"]
     for name in files:
         (tmp_path / f"{name}.f90").write_text(
             f"module m_{name}\ncontains\nsubroutine test_x()\nend subroutine\nend module\n"
@@ -79,7 +79,7 @@ def test_target_files(tmp_path: Path) -> None:
 
     # Uppercase letters precede lowercase letters. This differs from many locales.
     assert names(discover_tests(tmp_path)) == [
-        f"m_{name}.test_x" for name in ["module_test_a", "test_B", "test_a", "test_b"]
+        f"m_{name}.test_x" for name in ["module_test_a", "test_C", "test_a", "test_b"]
     ]
 
 
@@ -322,6 +322,17 @@ def test_include_line(tmp_path: Path) -> None:
     check_problem(discovery.warnings, 7, "include")
 
 
+@pytest.mark.parametrize("line", ["!$ subroutine test_b()", "  !$ PURE Subroutine Test_b", "!$\tfunction test_b()"])
+def test_line_for_openmp(tmp_path: Path, line: str) -> None:
+    """
+    DISCOVER-15 A test that exists only with OpenMP causes a warning.
+    """
+    body = f"subroutine test_a\n!$ x = 1\n!$omp parallel\nend\n{line}\n!$ end"
+    discovery = discover(tmp_path, test_a=in_module(body))
+    assert names(discovery) == ["test_m.test_a"]
+    check_problem(discovery.warnings, 8, "OpenMP")
+
+
 # Files that are rejected.
 
 
@@ -392,6 +403,20 @@ def test_all_errors_are_found(tmp_path: Path) -> None:
     assert [re.sub(r".*(test_\w\.f90:\d+): .*", r"\1", str(error)) for error in discovery.errors] == [
         "test_a.f90:1", "test_b.f90:4", "test_b.f90:7"
     ]
+
+
+@pytest.mark.parametrize("other", ["test_m", "TEST_M"])
+def test_modules_with_the_same_name(tmp_path: Path, other: str) -> None:
+    """
+    DISCOVER-14 Two modules with the same name are an error, in one file and in two.
+    """
+    # The second module needs no tests, because the compiler could use it instead of the first one.
+    first = in_module("subroutine test_a\nend")
+    second = f"module n\nend module\nmodule {other}\nend module\n"
+    discovery = discover(tmp_path, test_a=first, test_b=second)
+    check_problem(discovery.errors, 3, "test_a.f90:1", "test_b.f90")
+    (tmp_path / "test_b.f90").unlink()
+    check_problem(discover(tmp_path, test_a=first + second).errors, 9, "test_a.f90:1")
 
 
 # Accessibility.

@@ -522,7 +522,12 @@ def test_program_has_no_warnings(unusual_project: Path, flags: list[str]) -> Non
     """
     GENERATE-7 The program conforms to the standard and compiles without warnings.
     """
-    assert compile_files(unusual_project, [*flags, "-c"], "fortest_main.f90", "-o", "warnings.o") == ""
+    messages: str = compile_files(unusual_project, [*flags, "-c"], "fortest_main.f90", "-o", "warnings.o")
+
+    # ifx shortens the external name of the test whose module and procedure have 63 characters each. It
+    # shows the same warning for the test module itself. No generated program can avoid this, so ignore this warning for this test only.
+    shortened: str = rf"fortest_main\.f90\(\d+\): warning #5462: Global name too long.*{LONG_NAME}.*\n.*\n-*\^\n"
+    assert re.sub(shortened, "", messages, flags=re.IGNORECASE) == ""
 
 
 def test_unusual_tests(unusual_project: Path, tmp_path: Path) -> None:
@@ -542,11 +547,12 @@ def test_unusual_tests(unusual_project: Path, tmp_path: Path) -> None:
     for name in ["test_a", "test_b"]:
         assert results.pop(f"test_elemental.{name}") == "FAIL"
 
-    # The whole texts arrive. The report contains blanks instead of tabs.
+    # The whole texts arrive. The runner shows blanks instead of tabs.
     for name, text in UNUSUAL_TEXTS.items():
         assert results.pop(f"test_texts.test_{name}") == "SKIP"
         assert messages[f"test_texts.test_{name}"].endswith(text.replace("\t", " "))
-        assert f"test_texts.test_{name}: {text}" in run.output
+        shown: str = text.replace("\t", " ")
+        assert f"test_texts.test_{name}: {shown}" in run.output
         assert results.pop(f"test_texts.test_message_{name}") == "FAIL"
         assert text.replace("\t", " ") in messages[f"test_texts.test_message_{name}"]
     assert results == {}
@@ -591,7 +597,7 @@ def test_many_tests(tmp_path: Path) -> None:
             for number in range(size)
         )
         files[f"test_{file_number}"] = (
-            f"module test_{file_number}\n    use fortest_assertions\n    implicit none\ncontains\n"
+            f"module numbers_{file_number}\n    use fortest_assertions\n    implicit none\ncontains\n"
             f"{procedures}end module\n"
         )
 
@@ -614,7 +620,7 @@ def test_many_tests(tmp_path: Path) -> None:
 
     # Count the procedures in another way than the discovery does.
     names: list[str] = [
-        f"{name}.{procedure}"
+        f"{name.replace('test_', 'numbers_')}.{procedure}"
         for name, content in files.items()
         for procedure in re.findall(r"^    subroutine (test_\w+)\(\)$", content, re.M)
     ]
