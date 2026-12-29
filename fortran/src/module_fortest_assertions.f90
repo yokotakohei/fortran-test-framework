@@ -392,9 +392,9 @@ contains
 end module fortest_comparison
 
 
-!> State of the running test.
+!> State of the running test, its records, and the colors of the output.
 module fortest_state
-    use, intrinsic :: iso_fortran_env, only : int32
+    use, intrinsic :: iso_fortran_env, only : error_unit, int32
     implicit none
     private
 
@@ -402,29 +402,64 @@ module fortest_state
     public :: get_passed_count
     public :: get_failed_count
     public :: reset_state
+    public :: start_test
+    public :: get_test_check_count
+    public :: get_test_failure_count
+    public :: request_skip
+    public :: is_skip_requested
+    public :: get_skip_reason
+    public :: append_record
+    public :: record_error_text
+    public :: set_color_enabled
+    public :: color_red
+    public :: color_green
+    public :: color_yellow
+    public :: color_reset
 
-    !> Number of passed assertions.
+    !> Message on the standard error if a record cannot be written.
+    character(len=*), parameter :: record_error_text = "fortest: internal error: a record cannot be written"
+
+    !> Number of passed assertions since the last reset.
     integer(int32) :: passed_count = 0
-    !> Number of failed assertions.
+    !> Number of failed assertions since the last reset.
     integer(int32) :: failed_count = 0
+
+    ! These counts are separate, so that a test cannot hide its failures with a reset.
+
+    !> Number of assertions of the running test.
+    integer(int32) :: test_check_count = 0
+    !> Number of failed assertions of the running test.
+    integer(int32) :: test_failure_count = 0
+
+    !> Reason for skipping the running test. It is allocated only after a request.
+    character(len=:), allocatable :: skip_reason
+    !> File for the records. If it is not allocated, nothing is recorded.
+    character(len=:), allocatable :: record_path
+    !> Whether the output is colored.
+    logical :: is_color_enabled = .true.
 
 contains
 
-    !> Count one assertion.
+    !> Count one assertion, and record a failure.
     subroutine record_assertion(is_passed)
         !> Whether the assertion passed.
         logical, intent(in) :: is_passed
 
-        ! Every assertion is counted exactly once.
+        ! Every assertion is counted exactly once in both pairs of counts.
+        test_check_count = test_check_count + 1
         if (is_passed) then
             passed_count = passed_count + 1
         else
             failed_count = failed_count + 1
+            test_failure_count = test_failure_count + 1
+
+            ! Record it at once, because the test may end before its end.
+            call append_record("failure")
         end if
     end subroutine
 
 
-    !> Get the number of passed assertions.
+    !> Get the number of passed assertions since the last reset.
     function get_passed_count() result(count)
         !> Number of passed assertions.
         integer(int32) :: count
@@ -434,7 +469,7 @@ contains
     end function
 
 
-    !> Get the number of failed assertions.
+    !> Get the number of failed assertions since the last reset.
     function get_failed_count() result(count)
         !> Number of failed assertions.
         integer(int32) :: count
@@ -444,12 +479,164 @@ contains
     end function
 
 
-    !> Forget all assertions.
+    !> Clear the numbers of passed and failed assertions.
+    !>
+    !> The numbers of the running test are not affected.
     subroutine reset_state()
         ! Start counting again.
         passed_count = 0
         failed_count = 0
     end subroutine
+
+
+    !> Prepare the state for the next test.
+    subroutine start_test(record_file)
+        !> Existing file to which records are appended (default: nothing is recorded).
+        character(len=*), intent(in), optional :: record_file
+
+        ! Forget the previous test.
+        test_check_count = 0
+        test_failure_count = 0
+        if (allocated(skip_reason)) deallocate (skip_reason)
+
+        ! Set the file for the records.
+        if (allocated(record_path)) deallocate (record_path)
+        if (present(record_file)) record_path = record_file
+    end subroutine
+
+
+    !> Get the number of assertions of the running test.
+    function get_test_check_count() result(count)
+        !> Number of passed and failed assertions.
+        integer(int32) :: count
+
+        ! Return a copy, so that the state is changed only in this module.
+        count = test_check_count
+    end function
+
+
+    !> Get the number of failed assertions of the running test.
+    function get_test_failure_count() result(count)
+        !> Number of failed assertions.
+        integer(int32) :: count
+
+        ! Return a copy, so that the state is changed only in this module.
+        count = test_failure_count
+    end function
+
+
+    !> Request that the result of the running test is SKIP.
+    subroutine request_skip(reason)
+        !> Reason for skipping.
+        character(len=*), intent(in) :: reason
+
+        ! The request takes effect only when the test has run to its end.
+        skip_reason = reason
+    end subroutine
+
+
+    !> Whether the running test has requested to be skipped.
+    function is_skip_requested() result(is_requested)
+        !> Whether a request exists.
+        logical :: is_requested
+
+        ! The reason exists only after a request.
+        is_requested = allocated(skip_reason)
+    end function
+
+
+    !> Get the reason for skipping the running test.
+    function get_skip_reason() result(reason)
+        !> Reason, or an empty string without a request.
+        character(len=:), allocatable :: reason
+
+        ! Return a copy, so that the state is changed only in this module.
+        reason = ""
+        if (allocated(skip_reason)) reason = skip_reason
+    end function
+
+
+    !> Append a line to the file for the records, if there is one.
+    !>
+    !> The program ends if the line cannot be written.
+    subroutine append_record(record)
+        !> Line to append.
+        character(len=*), intent(in) :: record
+        integer :: io_status
+        integer :: unit
+
+        ! Without a file, the counts of this process are sufficient.
+        if (.not. allocated(record_path)) return
+
+        ! Close the file every time, so that the record survives abnormal termination.
+        open (newunit=unit, file=record_path, status="old", position="append", action="write", iostat=io_status)
+        if (io_status == 0) write (unit, "(A)", iostat=io_status) record
+        if (io_status == 0) close (unit, iostat=io_status)
+        if (io_status == 0) return
+
+        ! A failure may be lost. The text distinguishes this from an expected error stop.
+        write (error_unit, "(A)") record_error_text
+        error stop 2
+    end subroutine
+
+
+    !> Enable or disable the colors of the output.
+    subroutine set_color_enabled(is_enabled)
+        !> Whether the output is colored.
+        logical, intent(in) :: is_enabled
+
+        ! The functions below use this setting.
+        is_color_enabled = is_enabled
+    end subroutine
+
+
+    !> Get the text that starts red output.
+    function color_red() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("31")
+    end function
+
+
+    !> Get the text that starts green output.
+    function color_green() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("32")
+    end function
+
+
+    !> Get the text that starts yellow output.
+    function color_yellow() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("33")
+    end function
+
+
+    !> Get the text that ends colored output.
+    function color_reset() result(sequence)
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        sequence = get_escape_sequence("0")
+    end function
+
+
+    !> Get an ANSI escape sequence for the display.
+    function get_escape_sequence(code) result(sequence)
+        !> Number of the attribute.
+        character(len=*), intent(in) :: code
+        !> ANSI escape sequence, or an empty string without colors.
+        character(len=:), allocatable :: sequence
+
+        ! Only this function depends on the setting.
+        sequence = ""
+        if (is_color_enabled) sequence = achar(27) // "[" // code // "m"
+    end function
 end module fortest_state
 
 
@@ -460,7 +647,8 @@ end module fortest_state
 module fortest_assertions
     use, intrinsic :: iso_fortran_env, only : int8, int16, int32, int64, real32, real64
     use fortest_comparison, only : is_close, is_nan, is_same_string, is_valid_tolerance, to_string
-    use fortest_state, only : get_failed_count, get_passed_count, record_assertion, reset_state
+    use fortest_state, only : color_green, color_red, color_reset, get_failed_count, get_passed_count, &
+        record_assertion, request_skip, reset_state
     implicit none
     private
 
@@ -471,13 +659,7 @@ module fortest_assertions
     public :: assert_nan
     public :: print_summary
     public :: reset_stats
-
-    !> ANSI escape sequence for red.
-    character(len=*), parameter :: color_red = achar(27) // "[31m"
-    !> ANSI escape sequence for green.
-    character(len=*), parameter :: color_green = achar(27) // "[32m"
-    !> ANSI escape sequence that ends a color.
-    character(len=*), parameter :: color_reset = achar(27) // "[0m"
+    public :: skip_test
 
     !> Label of a passed assertion.
     character(len=*), parameter :: label_pass = "[PASS] "
@@ -1306,7 +1488,7 @@ contains
 
         ! Count it, and show its name.
         call record_assertion(is_passed=.true.)
-        print "(A)", color_green // label_pass // color_reset // trim(test_name)
+        print "(A)", color_green() // label_pass // color_reset() // trim(test_name)
     end subroutine
 
 
@@ -1319,7 +1501,7 @@ contains
 
         ! Count it, and show its name and the reason.
         call record_assertion(is_passed=.false.)
-        print "(A)", color_red // label_fail // color_reset // trim(test_name)
+        print "(A)", color_red() // label_fail // color_reset() // trim(test_name)
         print "(A)", indentation // reason
     end subroutine
 
@@ -1336,8 +1518,8 @@ contains
         print "(A)", ""
         print "(A)", separation_line
         print "(A,I0)", "Total tests: ", get_passed_count() + get_failed_count()
-        print "(A,A,I4,A)", color_green, label_pass, get_passed_count(), color_reset
-        print "(A,A,I4,A)", color_red, label_fail, get_failed_count(), color_reset
+        print "(A,A,I4,A)", color_green(), label_pass, get_passed_count(), color_reset()
+        print "(A,A,I4,A)", color_red(), label_fail, get_failed_count(), color_reset()
         print "(A)", separation_line
 
         ! Without a nonzero exit code, scripts and CI would overlook the failure.
@@ -1347,9 +1529,24 @@ contains
     end subroutine
 
 
-    !> Forget all assertions executed so far.
+    !> Clear the numbers that print_summary shows.
+    !>
+    !> The result of a test that is run by fortest_runner is not affected.
     subroutine reset_stats()
         ! The counts are kept in fortest_state.
         call reset_state()
+    end subroutine
+
+
+    !> Skip the running test.
+    !>
+    !> The result becomes SKIP when the test has run to its end, unless an assertion
+    !> has failed. This procedure returns, so the test must return by itself.
+    subroutine skip_test(reason)
+        !> Reason, which is shown in the results.
+        character(len=*), intent(in) :: reason
+
+        ! The request is kept in fortest_state.
+        call request_skip(reason)
     end subroutine
 end module fortest_assertions

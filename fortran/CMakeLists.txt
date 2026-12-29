@@ -4,6 +4,7 @@ project(fortest-assertions VERSION 0.1.0 LANGUAGES Fortran)
 # Create library target
 add_library(fortest-assertions
     src/module_fortest_assertions.f90
+    src/module_fortest_runner.f90
 )
 
 # Set module directory
@@ -39,7 +40,7 @@ install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/mod/
 )
 
 # Install source files (for FPM compatibility)
-install(FILES src/module_fortest_assertions.f90
+install(FILES src/module_fortest_assertions.f90 src/module_fortest_runner.f90
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fortest
 )
 
