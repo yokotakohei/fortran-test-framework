@@ -43,7 +43,10 @@ jobs:
         working-directory: fortest
         run: python -m pytest -rsx
 
-  # The old fortest command calls gfortran, so only the library and the generated programs are tested with ifx.
+  # Check that the Fortran library and the main programs written by "fortest generate"
+  # also compile and run with ifx.
+  # The other test files would check nothing with ifx, so they are not run here:
+  # they either need no compiler or always call gfortran, as the present "fortest" command does.
   library-ifx:
     name: library (ifx)
     runs-on: ubuntu-24.04
