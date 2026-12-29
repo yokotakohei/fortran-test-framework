@@ -43,7 +43,7 @@ jobs:
         working-directory: fortest
         run: python -m pytest -rsx
 
-  # The fortest command calls gfortran, so only the Fortran library is tested with ifx.
+  # The old fortest command calls gfortran, so only the library and the generated programs are tested with ifx.
   library-ifx:
     name: library (ifx)
     runs-on: ubuntu-24.04
@@ -73,8 +73,8 @@ jobs:
       - name: Check the compiler version
         run: ifx --version
 
-      - name: Run the tests of the Fortran library
+      - name: Run the tests of the Fortran library and the generated programs
         working-directory: fortest
         env:
           FC: ifx
-        run: python -m pytest -rsx tests/test_assertions.py tests/test_runner.py
+        run: python -m pytest -rsx tests/test_assertions.py tests/test_runner.py tests/test_generator.py

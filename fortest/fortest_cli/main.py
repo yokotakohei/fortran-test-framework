@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from fortest import __version__ as FORTEST_VERSION
+from fortest.cli import run_generate
 from fortest.exit_status import ExitStatus
 from fortest.test_result import Colors
 from fortest.fortran_test_runner import FortranTestRunner
@@ -19,6 +20,8 @@ def get_arguments() -> argparse.Namespace:
     """
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         description="fortest - Automated test runner for Fortran",
+        epilog="fortest generate <directory> writes a main program that runs all tests of a directory.\n"
+               "See: fortest generate --help",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -56,6 +59,10 @@ def main() -> int:
     """
     Main function for CLI.
     """
+    # "generate" alone may also be the name of a test directory.
+    if sys.argv[1:2] == ["generate"] and (len(sys.argv) > 2 or not Path("generate").is_dir()):
+        return run_generate(sys.argv[2:])
+
     try:
         args = get_arguments()
         runner = FortranTestRunner(

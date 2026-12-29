@@ -327,6 +327,37 @@ After building your project (with FPM, CMake, or Make), `fortest` automatically:
 
 All three examples produce identical test output, demonstrating fortest's build system agnostic approach.
 
+## Generating a Main Program
+
+`fortest generate` writes one main program that runs all tests of a directory:
+
+```bash
+fortest generate test/
+```
+
+It creates `test/fortest_main.f90`. Add this file to your build and to your repository. The tests can then be built and run without Python. Run the command again after adding, renaming, or removing a test. In CI, `fortest generate --check test/` exits with 1 if the file is missing or outdated.
+
+The command finds the subroutines without arguments whose names start with `test_`, in the modules of the files `test_*.f90` and `module_test_*.f90` directly inside the directory. It shows a warning for each `test_*` procedure that it cannot run.
+
+Do not write `private` in test modules. The main program cannot call a private test, so the command stops with an error. If you need `private`, add `public :: test_name` for each test.
+
+Comments directly before a test, without a blank line between them, can contain directives:
+
+```fortran
+!> The first line of this comment is shown in the results.
+!@x_fail compiler=ifx: reason of the known failure
+subroutine test_nested_copy()
+```
+
+| Directive | Meaning |
+|---|---|
+| `!@skip reason` | The test is not executed |
+| `!@x_fail reason` | The test is known to fail. The run fails if the test passes |
+| `!@error_stop code=3 message="text"` | The test must end with `error stop`. `code` and `message` are optional, but recommended, because a runtime error may otherwise look like the expected end |
+
+`skip` and `x_fail` can be limited to one compiler with `compiler=gfortran: ` or `compiler=ifx: ` before the reason.
+
+
 ## Command Line Options
 
 ```bash
@@ -341,6 +372,12 @@ Options:
   -v, --verbose       Verbose output showing compilation commands
   -h, --help          Show help message
 ```
+
+```bash
+fortest generate directory [--check]
+```
+
+If your test directory itself has the name `generate`, write `fortest ./generate` to run its tests.
 
 
 ## Output Example
