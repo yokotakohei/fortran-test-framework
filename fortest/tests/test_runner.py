@@ -212,6 +212,12 @@ CASES: list[Case] = [
     Case("expected_stop_is_allocation", ["call allocate_too_much()"], "ERROR", code="any", options=ERROR_STOP),
     Case("expected_code_is_allocation", ["call allocate_too_much()"], "ERROR", code="any",
          options=f"{ERROR_STOP}, error_stop_code={ALLOCATION_ERROR_CODE}"),
+    # A text of the user is not mistaken for a failed allocation, and does not hide one.
+    Case("allocation_text", ['error stop "Error allocating the work array"'], "PASS", code="any",
+         options=f'{ERROR_STOP}, error_stop_message="work array"'),
+    Case("allocation_after_text", ['write (error_unit, "(A)") "Error allocating the work array"',
+                                   "flush (error_unit)", "call allocate_too_much()"], "ERROR", code="any",
+         options=ERROR_STOP),
     # No runtime library can write a message for this signal.
     Case("expected_stop_is_kill", ["call raise_signal(9_c_int)"], "ERROR", code=137, options=ERROR_STOP),
     Case("expected_code_of_signal", ["error stop 137"], "PASS", code=137,
@@ -230,6 +236,9 @@ CASES: list[Case] = [
             ("Internal Error: text", "ERROR"),
             ("forrtl: error (78): text", "ERROR"),
             ("In file 'a.f90', around line 6: Error allocating 8 bytes", "ERROR"),
+            ("Error allocating text, Error allocating 8 bytes", "ERROR"),
+            ("8 Error allocating text 8", "PASS"),
+            ("text Error allocating", "PASS"),
             ("text Operating system error: text", "PASS"),
             ("text Internal Error: text", "PASS"),
             ("text forrtl: error", "PASS"),
@@ -783,6 +792,27 @@ def test_all_tests_are_executed(full_run: Run) -> None:
     assert full_run.report is not None
     assert [row[0] for row in full_run.report] == list(EXPECTED)
     check_counts(full_run, list(EXPECTED.values()))
+
+
+def test_each_test_is_executed_once(full_run: Run) -> None:
+    """
+    RESULT-5, RUN-12 No test is executed twice, and only skipped tests are not executed.
+    """
+    # The name ends the line, but may follow an unfinished line of another test.
+    counts: dict[str, int] = {
+        name: full_run.output.count(f"Running {name}\n") for name in EXPECTED
+    }
+
+    # skip_test is called by the test itself, so only the directive prevents the execution.
+    required: dict[str, int] = {
+        name: 0 if case.result == "SKIP" and 'skip="' in case.options else 1
+        for name, case in EXPECTED.items()
+    }
+    assert counts == required
+    assert 0 in required.values()
+
+    # No other test is executed.
+    assert full_run.output.count("Running ") == sum(required.values())
 
 
 def test_shown_results(full_run: Run) -> None:
