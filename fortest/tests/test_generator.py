@@ -301,6 +301,35 @@ def test_warning_of_the_command(project: Path) -> None:
     assert (project / "test" / "fortest_main.f90").read_text() == SAMPLE_PROGRAM
 
 
+@pytest.mark.parametrize("options", [["--strict"], ["--strict", "--check"]], ids=" ".join)
+@pytest.mark.parametrize("content", [None, SAMPLE_PROGRAM, f"{MARKER}\nold\n"], ids=["missing", "current", "old"])
+def test_strict(project: Path, options: list[str], content: str | None) -> None:
+    """
+    GENERATE-10 With --strict, a warning is an error, and the file is unchanged.
+    """
+    path: Path = project / "test" / "fortest_main.f90"
+    if content is not None:
+        path.write_text(content)
+    (project / "test" / "unit").mkdir()
+    (project / "test" / "unit" / "test_b.f90").write_text("")
+    (project / "test" / "test_c.F90").write_text("")
+    exit_code, output = run_command(project, "generate", "test", *options)
+    assert exit_code == 2
+    assert "--strict" in output
+    for name in ["test_b.f90", "test_c.F90"]:
+        assert name in output
+    assert (path.read_text() if path.exists() else None) == content
+
+
+def test_strict_without_warnings(project: Path) -> None:
+    """
+    GENERATE-4, GENERATE-10 Without warnings, --strict has no effect.
+    """
+    assert run_command(project, "generate", "test", "--strict", "--check")[0] == 1
+    assert run_command(project, "generate", "test", "--strict")[0] == 0
+    assert run_command(project, "generate", "test", "--strict", "--check")[0] == 0
+
+
 @pytest.mark.parametrize("arguments", [
     [], ["missing"], ["test/test_error.f90"], ["test", "other"], ["test", "--unknown"], ["empty"],
 ], ids=" ".join)
