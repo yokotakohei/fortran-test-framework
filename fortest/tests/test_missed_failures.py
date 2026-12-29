@@ -4,7 +4,8 @@ Reproduction of failures that fortest reports as success (defects A1 to A7).
 Every test states the behavior required by docs/spec/fortest.md and judges it
 from outside, by running real executables. The tests marked with
 ``known_defect`` fail in the current version. The marker is strict, so fixing a
-defect without removing its marker makes the test suite fail.
+defect without removing its marker makes the test suite fail. A5 and A6 are
+fixed in the assertion library.
 """
 
 import os
@@ -201,7 +202,7 @@ def count_assertions(directory: Path, declarations: str, statements: str) -> Ass
     if exit_code != 0:
         raise RuntimeError(f"The program was not built:\n{output}")
 
-    # Run it. The library always ends with exit code 0, so only the output is used.
+    # Run it. The exit code only tells that something failed, so the counts are used.
     _, output = run_command([str(executable)], directory)
     print(output)
 
@@ -299,6 +300,30 @@ def test_different_arrays_are_counted_as_failure(tmp_path: Path) -> None:
 
     # The mismatch must be counted once.
     assert counts == AssertionCounts(total=1, failed=1)
+
+
+def test_command_compiles_the_library(tmp_path: Path) -> None:
+    """
+    The current command can use the assertion library of this repository.
+
+    It compiles only one file of the library, and falls back to an old bundled
+    copy if it does not find that file.
+    """
+    # Put the library where the command looks for modules.
+    source_directory: Path = tmp_path / "src"
+    source_directory.mkdir()
+    for source in ASSERTION_SOURCES:
+        shutil.copy(source, source_directory)
+
+    # Run a test that uses an assertion missing in the bundled copy.
+    exit_code = run_fortest(tmp_path, """
+    subroutine test_new_assertion()
+        call assert_equal(1.0, 1.5, "relative tolerance", rtol=0.5)
+    end subroutine
+""")
+
+    # The test must be compiled and must pass.
+    assert exit_code == 0
 
 
 # Defects of the fortest command.
@@ -453,10 +478,9 @@ def test_a7_no_assertion(tmp_path: Path) -> None:
     assert exit_code == 1
 
 
-# Defects of the assertion library.
+# Defects of the assertion library (fixed).
 
 
-@known_defect("A5", "comparisons with NaN are always false, so no mismatch is found")
 @pytest.mark.parametrize("value_type", ["real", "complex"])
 @pytest.mark.parametrize("kind", ["real32", "real64"])
 def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
@@ -484,7 +508,6 @@ def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
     assert counts == AssertionCounts(total=1, failed=1)
 
 
-@known_defect("A6", "Fortran pads the shorter string with blanks before comparing")
 def test_a6_trailing_blanks(tmp_path: Path) -> None:
     """
     ASSERT-9 Strings that differ only in trailing blanks are not equal.
