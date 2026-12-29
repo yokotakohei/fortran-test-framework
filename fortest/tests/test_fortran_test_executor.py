@@ -2,6 +2,7 @@
 Tests for TestExecutor class.
 """
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,13 @@ from fortest.project_builder import ProjectBuilder
 from fortest.fortran_test_generator import FortranTestGenerator
 from fortest.fortran_test_executor import FortranTestExecutor
 from fortest.fortran_result_formatter import FortranResultFormatter
+
+
+# Skip only when the compiler is missing, so that no other failure is hidden.
+requires_gfortran = pytest.mark.skipif(
+    shutil.which("gfortran") is None,
+    reason="gfortran is not available",
+)
 
 
 def write_file(path: Path, content: str) -> None:
@@ -181,6 +189,7 @@ exit 1
     assert exit_code == 1
 
 
+@requires_gfortran
 def test_compile_and_run_normal_tests(
     tmp_path: Path,
     executor: FortranTestExecutor,
@@ -188,7 +197,6 @@ def test_compile_and_run_normal_tests(
     """
     Test _compile_and_run_normal_tests.
     Verify that it compiles and runs multiple tests.
-    Note: This requires gfortran to be available.
     """
     # Create a test module
     test_file = tmp_path / "test_sample.f90"
@@ -210,22 +218,22 @@ end module test_sample
     output_dir = tmp_path / "build"
     output_dir.mkdir()
 
-    try:
-        results = executor._compile_and_run_normal_tests(
-            test_file,
-            "test_sample",
-            ["test_one", "test_two"],
-            output_dir,
-        )
+    # Compile and run both procedures
+    results = executor._compile_and_run_normal_tests(
+        test_file,
+        "test_sample",
+        ["test_one", "test_two"],
+        output_dir,
+    )
 
-        # Should return 2 results
-        assert len(results) == 2
-        assert results[0].name in ["test_one", "test_two"]
-        assert results[1].name in ["test_one", "test_two"]
+    # A result has the name given to the assertion, not the procedure name
+    assert [result.name for result in results] == [
+        "test_one should pass",
+        "test_two should pass",
+    ]
 
-    except Exception:
-        # Skip test if gfortran not available or assertions module not found
-        pytest.skip("gfortran or fortest_assertions not available")
+    # Both assertions pass
+    assert all(result.passed for result in results)
 
 
 def test_compile_and_run_normal_tests_empty(

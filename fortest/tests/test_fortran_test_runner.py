@@ -2,11 +2,19 @@
 Tests of fortest/fortran_test_runner.py
 Tests are ordered according to method definitions in fortran_test_runner.py.
 """
+import shutil
 from pathlib import Path
 
 import pytest
 
 from fortest.fortran_test_runner import FortranTestRunner
+
+
+# Skip only when the compiler is missing, so that no other failure is hidden.
+requires_gfortran = pytest.mark.skipif(
+    shutil.which("gfortran") is None,
+    reason="gfortran is not available",
+)
 
 
 @pytest.fixture
@@ -164,6 +172,7 @@ def test__is_standalone_program_with_module(tmp_path: Path, runner: FortranTestR
 
 
 
+@requires_gfortran
 def test__compile_module_dependencies_success(tmp_path: Path, runner: FortranTestRunner) -> None:
     """
     Test _compile_module_dependencies with successful compilation.
@@ -188,24 +197,21 @@ end module sample
     test_file.parent.mkdir()
     test_file.touch()
     
-    # Note: This test will only work if gfortran is available
-    try:
-        objects, error = runner._compile_module_dependencies(
-            [module_file],
-            test_file,
-            output_dir,
-        )
-        
-        # If compilation succeeds
-        if error is None:
-            assert len(objects) == 1
-            assert objects[0].suffix == ".o"
-            assert objects[0].exists()
-    except Exception:
-        # Skip test if gfortran not available
-        pytest.skip("gfortran not available")
+    # Compile the module as a dependency of the test file
+    objects, error = runner._compile_module_dependencies(
+        [module_file],
+        test_file,
+        output_dir,
+    )
+
+    # The compilation succeeds and creates one object file
+    assert error is None
+    assert len(objects) == 1
+    assert objects[0].suffix == ".o"
+    assert objects[0].exists()
 
 
+@requires_gfortran
 def test__compile_single_module_creates_object(tmp_path: Path, runner: FortranTestRunner) -> None:
     """
     Test _compile_single_module.
@@ -228,23 +234,21 @@ end module math_ops
     output_dir = tmp_path / "build"
     output_dir.mkdir()
     
-    try:
-        obj_file = runner._compile_single_module(
-            module_file,
-            [],  # No build directories
-            output_dir,
-        )
-        
-        # If compilation succeeds
-        if obj_file is not None:
-            assert obj_file.exists()
-            assert obj_file.suffix == ".o"
-            assert obj_file.parent == output_dir
-    except Exception:
-        # Skip test if gfortran not available
-        pytest.skip("gfortran not available")
+    # Compile the module alone
+    obj_file = runner._compile_single_module(
+        module_file,
+        [],  # No build directories
+        output_dir,
+    )
+
+    # The object file is created in the output directory
+    assert obj_file is not None
+    assert obj_file.exists()
+    assert obj_file.suffix == ".o"
+    assert obj_file.parent == output_dir
 
 
+@requires_gfortran
 def test__compile_test_executable_success(tmp_path: Path, runner: FortranTestRunner) -> None:
     """
     Test _compile_test_executable.
@@ -275,21 +279,18 @@ end program test_main
     output_dir.mkdir()
     executable = output_dir / "test_exe"
     
-    try:
-        error = runner._compile_test_executable(
-            test_file,
-            program_file,
-            executable,
-            [],  # No compiled objects
-            output_dir,
-        )
-        
-        # If compilation succeeds
-        if error is None:
-            assert executable.exists()
-    except Exception:
-        # Skip test if gfortran not available
-        pytest.skip("gfortran not available")
+    # Compile the test module together with the main program
+    error = runner._compile_test_executable(
+        test_file,
+        program_file,
+        executable,
+        [],  # No compiled objects
+        output_dir,
+    )
+
+    # The compilation succeeds and creates the executable
+    assert error is None
+    assert executable.exists()
 
 
 def test__execute_and_check_error_stop_triggered(tmp_path: Path, runner: FortranTestRunner) -> None:

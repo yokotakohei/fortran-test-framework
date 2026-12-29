@@ -1,0 +1,167 @@
+# fortest specification
+
+This document specifies the redesigned fortest. Some items are not implemented yet. The design is described in [`docs/design.md`](../design.md).
+
+- "Must" marks a requirement, and "may" marks an option.
+- Every item has a number, and tests refer to it. Numbers must not be reassigned, and the number of a withdrawn item must not be reused.
+- A1 to A7 are defects of version 0.1.0. They are described and reproduced in [`fortest/tests/test_missed_failures.py`](../../fortest/tests/test_missed_failures.py).
+
+## Writing tests
+
+```fortran
+!> Tests of the error module.
+module test_error
+    use fortest_assertions, only : assert_equal, assert_true
+    use my_error, only : error_type
+    implicit none
+
+contains
+
+    !> ERROR-3 A new status is success.
+    subroutine test_initial_status()
+        type(error_type) :: status
+
+        call assert_true(status%ok(), "ok")
+        call assert_equal(status%code, 0, "code")
+    end subroutine
+
+
+    !> TABLE-7 Nested components are copied.
+    !@x_fail compiler=ifx: the inner component is lost in ifx 2026.3
+    subroutine test_nested_copy()
+        ...
+    end subroutine
+
+
+    !> DIVIDE-2 Division by zero stops the program.
+    !@error_stop code=3
+    subroutine test_zero_division()
+        call divide(1, 0)
+    end subroutine
+end module
+```
+
+## Discovery (DISCOVER)
+
+- **DISCOVER-1** The target files are `test_*.f90` and `module_test_*.f90`, directly inside the specified directory. File names are case-sensitive.
+- **DISCOVER-2** A `subroutine` that is directly inside a module, has a name starting with `test_`, and has no arguments is a test. Fortran names are case-insensitive.
+- **DISCOVER-3** The module name must be taken from the `module` statement in the source. It may differ from the file name. One file may contain several modules.
+- **DISCOVER-4** Internal procedures, declarations inside an `interface`, and anything inside comments or strings must not be treated as tests.
+- **DISCOVER-5** A `test_*` procedure with arguments must not be treated as a test, and must cause a warning. The warning must include the file name and the line number.
+- **DISCOVER-6** If a target file contains a main program, generation must fail with an error that shows the file name. The error must advise the user to rewrite the program as a module procedure, or to rename the file so that it is not a target. A file that has the word `program` only in comments or strings must not be regarded as containing a main program.
+- **DISCOVER-7** Declarations written with continuation lines (`&`) must be read correctly.
+- **DISCOVER-8** Tests must be ordered by file name, and within a file by their order in the source. The order must not depend on the environment.
+- **DISCOVER-9** Finding no test must be an error.
+
+## Directive comments (DIRECTIVE)
+
+A directive is written as `!@name` in the consecutive comments immediately before a procedure.
+
+- **DIRECTIVE-1** `!@x_fail reason`: a test that is known to fail.
+- **DIRECTIVE-2** `!@skip reason`: a test that must not be executed.
+- **DIRECTIVE-3** `!@error_stop`: a test that is expected to end with `error stop`. `code=integer` may specify the exit code, and `message="string"` may specify a string contained in the standard error.
+- **DIRECTIVE-4** `x_fail` and `skip` must have a reason. Without one, generation must fail with an error.
+- **DIRECTIVE-5** `x_fail` and `skip` may have the condition `compiler=gfortran` or `compiler=ifx`. The condition and the reason are separated by `: `. If the condition does not hold, the test must be treated as if it had no directive. The condition must be evaluated at run time, and the generated file must be the same for all compilers.
+- **DIRECTIVE-6** An unknown directive, including a misspelled one, must make generation fail with an error. It must not be silently ignored.
+- **DIRECTIVE-7** The first line of the `!>` comment must be shown in the results as the description of the test. Without such a comment, only the procedure name must be shown.
+- **DIRECTIVE-8** A procedure with `error_stop` in its name must be treated as if it had `!@error_stop`, even without the directive. This keeps compatibility with earlier versions.
+
+## Results (RESULT)
+
+The result of a test must be exactly one of the following.
+
+| Result | Condition | Overall outcome |
+|---|---|---|
+| `PASS` | The test ran to its end, and one or more assertions were executed and all passed | Success |
+| `FAIL` | An assertion failed, or no assertion was executed | **Failure** |
+| `ERROR` | The test did not run to its end (abnormal termination or `stop`) | **Failure** |
+| `X_FAIL` | An `x_fail` test reached a state that corresponds to `FAIL` or `ERROR` | Success |
+| `X_PASS` | An `x_fail` test reached a state that corresponds to `PASS` | **Failure** |
+| `SKIP` | The test was not executed | Success |
+
+A timeout is not the result of a test. It is a failure of the whole run (COMMAND-6).
+
+- **RESULT-1** If a test has several assertions and at least one fails, the result must be `FAIL`, regardless of the order of the failures (A1).
+- **RESULT-2** After an assertion fails, the rest of the test must continue. All failed assertions must be shown.
+- **RESULT-3** A test that ends without executing any assertion must be `FAIL`, and this reason must be shown (A7).
+- **RESULT-4** A test that ends before its end must be `ERROR`, regardless of the assertions executed so far. This includes `stop` with exit code 0 (A2, A3).
+- **RESULT-5** If a test terminates abnormally, all remaining tests must still be executed.
+- **RESULT-6** `X_PASS` must make the whole run fail. This prevents a directive from being left behind after the defect is fixed.
+- **RESULT-7** The reasons of `X_FAIL` and `SKIP` must be shown.
+- **RESULT-8** An `error_stop` test must be `PASS` if it ends before its end and has no failed assertion. If it runs to its end, it must be `FAIL`. It may have no assertions.
+- **RESULT-9** If `error_stop` has `code` or `message`, the test must be `PASS` only if they also match.
+- **RESULT-10** An `error_stop` test must be `ERROR` in the following cases, even if `code` or `message` is specified (A4).
+  - It ended with `stop` and exit code 0.
+  - The standard error has a line that starts with `Fortran runtime error:` or `forrtl: severe`.
+  - The standard error contains `Program received signal`, or the exit code represents termination by a signal.
+- **RESULT-11** A procedure may call `call skip_test("reason")` to make its result `SKIP`. If an assertion has already failed, `FAIL` must take precedence. After the call, the procedure must `return` by itself.
+
+RESULT-10 depends on the output of the compiler's runtime library, so a runtime error may be missed with an unknown compiler. The README must recommend adding `code` or `message` to `error_stop`.
+
+## Assertions (ASSERT)
+
+The order and the names of the arguments must be the same as in version 0.1.0 (`actual, expected, test_name, tol`).
+
+- **ASSERT-1** `assert_equal` must compare scalars of `int8`, `int16`, `int32`, `int64`, `real32`, `real64`, `complex(real32)`, `complex(real64)`, `logical`, and `character`.
+- **ASSERT-2** `assert_array_equal` must compare one-dimensional arrays of the same types (`logical` is added).
+- **ASSERT-3** Arrays of different sizes must be a failure, and both sizes must be shown. Two arrays of size 0 must be a success.
+- **ASSERT-4** Real numbers must be regarded as equal if `abs(actual - expected) <= max(tol, rtol * abs(expected))`. Equality is included, so that identical values are equal with `tol=0`.
+- **ASSERT-5** If both `tol` and `rtol` are omitted, the absolute tolerance of version 0.1.0 must be used (1e-12 for `real64`, and the default of version 0.1.0 for `real32`). If only `rtol` is specified, `tol` must be 0.
+- **ASSERT-6** If one or both values are NaN, the assertion must fail. The same applies to arrays and complex numbers (A5).
+- **ASSERT-7** Infinities of the same sign must be regarded as equal, although their difference is NaN. An infinity and a finite value must be a failure, regardless of the tolerance.
+- **ASSERT-8** For complex numbers, ASSERT-4 must be applied to the real part and the imaginary part separately.
+- **ASSERT-9** Strings must be compared including their lengths. A difference in trailing blanks must be a failure, and quotation marks and lengths must be shown so that the difference in blanks is visible (A6).
+- **ASSERT-10** If arrays are not equal, the index and the values of the first mismatch and the number of mismatches must be shown.
+- **ASSERT-11** Real numbers must be shown with enough digits to distinguish the values.
+- **ASSERT-12** `assert_nan(actual, test_name)` must succeed only for NaN. It must accept `real32` and `real64` scalars.
+- **ASSERT-13** `assert_true` and `assert_false` must be the same as in version 0.1.0.
+- **ASSERT-14** A negative or NaN `tol` or `rtol` must make the assertion fail, and this reason must be shown.
+
+## Generation (GENERATE)
+
+- **GENERATE-1** `fortest generate <directory>` must write one main program that calls all tests in the directory to `<directory>/fortest_main.f90`.
+- **GENERATE-2** The same input must always generate the same content. The content must not include dates, absolute paths, the version of fortest, or line endings that depend on the environment.
+- **GENERATE-3** If the content does not change, the file must not be rewritten, so that it is not recompiled.
+- **GENERATE-4** With `--check`, the command must not write the file, and must check whether the current file matches. If it differs or does not exist, the exit code must be 1.
+- **GENERATE-5** If an existing `fortest_main.f90` was not generated by fortest, the command must fail with an error without overwriting it. This must be determined by a marker in the first line.
+- **GENERATE-6** Tests with the same name in different modules must be called correctly.
+- **GENERATE-7** The generated code must conform to Fortran 2018. Lines must have at most 132 characters, and the number of continuation lines must be within the limit of the standard. The code must compile even with 1,000 tests.
+- **GENERATE-8** Once the file is generated, it must be possible to build and run the tests without Python.
+
+## Execution (RUN)
+
+This section specifies the behavior of the main program of the tests, which is the generated one.
+
+- **RUN-1** The exit code must be 0 if the whole run succeeds, 1 if it fails, and 2 for a usage error or an internal error.
+- **RUN-2** The number of tests for each result must be shown at the end. The total must always equal the number of selected tests.
+- **RUN-3** `--filter string` must run only the tests whose `module_name.procedure_name` contains the string. If there is none, the exit code must be 2.
+- **RUN-4** `--list` must show the names of the tests without running them.
+- **RUN-5** `--no-isolation` must run the tests in one process, without child processes, for use with a debugger. A notice that abnormal termination cannot be detected must be shown first. `error_stop` tests must be skipped, and the reason must be shown.
+- **RUN-6** An unknown argument must result in exit code 2.
+- **RUN-7** If the environment variable `NO_COLOR` is set or `--no-color` is given, the output must not be colored.
+- **RUN-8** `--report <file>` must write all results in a machine-readable form. The format is described in "Report file" of the design.
+- **RUN-9** Temporary files used for the run must not remain, whether it succeeds or fails. Simultaneous runs in the same directory must not affect each other.
+- **RUN-10** The program must work even if the path of the executable contains blanks.
+- **RUN-11** `--record <file>` must write the "start" and "end" records, described in "Detecting abnormal termination" of the design, to the file, and must leave the file in place.
+
+## The `fortest` command (COMMAND)
+
+- **COMMAND-1** `fortest [directory]` must generate, build, and run in sequence. If the directory is omitted, the target must be `test`.
+- **COMMAND-2** Building and running must be left to the standard commands of the build system that is found. fortest must not call the compiler directly.
+
+  | Found | Executed |
+  |---|---|
+  | `fpm.toml` | `fpm test fortest_main -- <arguments>` |
+  | `CMakeLists.txt` | `cmake --build <build directory>`, and then `ctest` |
+
+- **COMMAND-3** If the build fails, the command must show its output and end with a nonzero exit code. It must not run the result of a previous build.
+- **COMMAND-4** If no build system is found, the command must show how to use `fortest generate`, and the exit code must be 2.
+- **COMMAND-5** `--compiler` and `--flag` must be passed to fpm. With CMake, the command must show that they are not available, and the exit code must be 2, because they are determined at configuration time.
+- **COMMAND-6** When `--timeout seconds` has passed, the command must stop the run including its child processes, show the name of the test that was running and that some tests have not been executed, and end with exit code 1. The same applies if the test that timed out is an `x_fail` test. The default must be 300 seconds, and the build time must not be included. The command must learn which test was running from the file of RUN-11, and must delete that file.
+- **COMMAND-7** The exit code must be the same as in RUN-1.
+
+## Compatibility (COMPAT)
+
+- **COMPAT-1** The module name `fortest_assertions`, the fpm package name `fortest-assertions`, and the CMake alias `fortest::assertions` must not change.
+- **COMPAT-2** `assert_equal`, `assert_array_equal`, `assert_true`, `assert_false`, `print_summary`, and `reset_stats` must be callable with the arguments of version 0.1.0.
+- **COMPAT-3** Test files must run with the new `fortest` without being rewritten. Results may change only in the cases listed in "Changes visible to users" of the design.

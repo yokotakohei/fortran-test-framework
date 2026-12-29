@@ -1,0 +1,44 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest (gfortran ${{ matrix.gfortran }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        gfortran: ["13", "14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The current version and its tests call the compiler by the name "gfortran".
+      - name: Install gfortran
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gfortran-${{ matrix.gfortran }}
+          mkdir "$RUNNER_TEMP/compiler"
+          ln -s "$(command -v gfortran-${{ matrix.gfortran }})" "$RUNNER_TEMP/compiler/gfortran"
+          echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
+
+      - name: Install the Python package
+        run: python -m pip install pytest -e fortest/
+
+      - name: Check the compiler version
+        run: gfortran --version | head -n 1 | grep -F " ${{ matrix.gfortran }}."
+
+      # -rsx lists skipped tests and known defects, so that neither is hidden.
+      - name: Run the tests
+        working-directory: fortest
+        run: python -m pytest -rsx
