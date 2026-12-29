@@ -333,15 +333,17 @@ def test_a3_stop_before_failing_assertion(tmp_path: Path) -> None:
 
 
 @known_defect("A4", "any nonzero exit code is accepted as the expected error stop")
-def test_a4_runtime_error_in_error_stop_test(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "directive",
+    ["!@error_stop code=3", "!@error_stop", ""],
+    ids=["code", "no_code", "name_only"],
+)
+def test_a4_runtime_error_in_error_stop_test(tmp_path: Path, directive: str) -> None:
     """
-    RESULT-9 A runtime error is not the error stop with the expected code.
-
-    The expected code is required here. Without it, the specification does not
-    distinguish a runtime error from an error stop.
+    RESULT-10 A runtime error is not an error stop, with or without a code.
     """
-    exit_code = run_fortest(tmp_path, """
-    !@error_stop code=3
+    exit_code = run_fortest(tmp_path, f"""
+    {directive}
     subroutine test_error_stop_missing_file()
         integer :: unit
 
@@ -370,7 +372,7 @@ def test_a4_failed_assertion_in_error_stop_test(tmp_path: Path) -> None:
 @known_defect("A4", "a timeout is accepted as the expected error stop")
 def test_a4_infinite_loop_in_error_stop_test(tmp_path: Path) -> None:
     """
-    RESULT-10 A timeout is not an error stop.
+    COMMAND-6 A timeout makes the whole run fail.
 
     This test takes 30 seconds, the fixed time limit of the current version.
     """
