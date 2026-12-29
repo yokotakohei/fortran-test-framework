@@ -2,6 +2,8 @@
 
 This document describes the design of fortest. The behavior is specified in [`docs/spec/fortest.md`](spec/fortest.md).
 
+Some items are not implemented yet.
+
 "Must" marks a requirement, and "may" marks an option.
 
 ## Overview
@@ -28,7 +30,7 @@ The generated file is kept in the repository, so `fpm test` and `ctest` work wit
 |---|---|
 | `fortest_assertions` | Public assertion procedures. The name must not change (COMPAT-1) |
 | `fortest_comparison` | Procedures that compare values and convert them to strings. They must have no side effects |
-| `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping) |
+| `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping), the record file, and whether the output is colored |
 | `fortest_runner` | Receives the list of tests, and runs, judges, and summarizes them |
 
 The generated main program and `fortest_runner` must not use `print_summary`, which ends the program after a failure.
@@ -36,6 +38,10 @@ The generated main program and `fortest_runner` must not use `print_summary`, wh
 Until the old command is removed, `fortest_comparison`, `fortest_state`, and `fortest_assertions` must be placed in the single file `module_fortest_assertions.f90`, because the old command compiles only that file. They must be split into separate files when the old command is removed. `fortest_runner` is not used by the old command, so it must be a separate file from the beginning.
 
 The assertion procedures are similar for each type. Comparison (such as `is_close`) and conversion to strings must be gathered into generic procedures, so that each assertion only compares and records.
+
+`fortest_state` keeps two pairs of counts. `print_summary` uses the pair that `reset_stats` clears, and `fortest_runner` uses the other one, which is cleared only when a test starts (RESULT-14).
+
+`skip_test` is called by tests, so it is a public procedure of `fortest_assertions`.
 
 `fortest_runner` must also be usable without the generated program. The main program has the following form.
 
@@ -57,19 +63,37 @@ program fortest_main
 end program
 ```
 
+The first two arguments of `add` are the name `module_name.procedure_name` and the procedure. The others are optional.
+
+| Argument | Meaning |
+|---|---|
+| `description` | Description shown in the results |
+| `skip`, `x_fail` | Reason of the directive |
+| `skip_compiler`, `x_fail_compiler` | Condition of the directive, `gfortran` or `ifx` |
+| `error_stop` | `.true.` for an `error_stop` test |
+| `error_stop_code`, `error_stop_message` | `code` and `message` of `error_stop` |
+
+`run_tests` always ends the program. Contradictory arguments of `add`, such as `error_stop_code` without `error_stop`, an unknown compiler, or an empty reason, must be a usage error (exit code 2), because the directive would otherwise be ignored silently.
+
 If there are many tests, the registration must be divided into an internal procedure for each module, so that no procedure becomes too long.
 
 ## Detecting abnormal termination
 
 `error stop` cannot be caught inside Fortran. Therefore, **the main program starts itself as a child process**. It uses `get_command_argument(0, ...)` and `execute_command_line`, so it is written in standard Fortran only.
 
-1. The parent starts a child, passing the name of a temporary file and the number of the first test to run.
-2. For each test, the child writes "start" and "end" (number of assertions, number of failures, reason for skipping) to the temporary file. It must `close` the file after every write, so that the records survive abnormal termination.
-3. When the child ends, the parent reads the records. If a test has "start" but no "end", it ended before its end. **This is the same even if the exit code is 0.**
-4. If tests remain, the parent starts a child again from the next test.
-5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2). The records are written to temporary files in the directory of `--work-directory`.
+1. The parent writes the numbers of the tests to run to a temporary file, the record file, and starts a child with the name of this file. The numbers are not passed as arguments, because `--filter` may select any of the tests.
+2. For each test, the child appends "start" and "end" (number of assertions, number of failures) to the record file, and "skip" with the reason before "end" if `skip_test` was called. Whenever an assertion fails, `fortest_state` appends "failure". The failures are therefore known even if the test ends before its end, as RESULT-8 requires. The file must be closed after every write, so that the records survive abnormal termination. `fortest_runner` sets the record file. If it is not set, `fortest_state` writes nothing.
+3. When the child ends, the parent reads the records. If a test has "start" but no "end", it ended before its end. **This is the same even if the exit code is 0.** The number of failures is the number of "failure" records.
+4. If tests remain, the parent starts a child again from the test after the last started one.
+5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2). The temporary files are placed in a directory that is created in the directory of `--work-directory`.
 
-Normally one child process is enough, and the number increases only when a test terminates abnormally. `error_stop` tests work with the same mechanism, without special treatment.
+Normally one child process is enough, and the number increases only when a test ends before its end, or for `error_stop` tests. An `error_stop` test must always be the first test of a new child. If it ends before its end, the standard error of that child then contains only its own output (RESULT-13).
+
+The following must be internal errors, because a failure could be overlooked otherwise.
+
+- A child ends without starting a test.
+- A child ends between two tests, or with a nonzero exit code after the end of its last test.
+- A record cannot be written or read, or the records contradict each other. If a record cannot be written, the child must write a fixed message to the standard error and stop, and the parent must look for this message. The exit code alone would look like the expected end of an `error_stop` test.
 
 A prototype confirmed the following with both gfortran and ifx. Resuming after abnormal termination also worked.
 
@@ -88,7 +112,7 @@ The exit code alone does not distinguish `error stop` from a runtime error, but 
 | `error stop`, also with a code or a string | `ERROR STOP ...` | Only the string or the code, or nothing |
 | Runtime error (confirmed with three kinds) | `Fortran runtime error: ...` | `forrtl: severe (number): ...` |
 
-ifx catches a segmentation fault by itself and ends with 174. It is distinguished from `error stop 174` by the presence of `forrtl: severe (174)`. That ifx prints this line for a segmentation fault must be confirmed during implementation.
+ifx catches a segmentation fault by itself and ends with 174. It is distinguished from `error stop 174` by the presence of `forrtl: severe (174)`.
 
 The exit code is used to detect a signal only when `code` is not specified, because `error stop 139` ends with the same exit code as a segmentation fault. It is still necessary, because gfortran with `-fno-backtrace` prints no string for a segmentation fault.
 
@@ -97,9 +121,12 @@ This judgment depends on the output of the compiler. The strings must be gathere
 Notes:
 
 - `stop 1` must be used to end after a failure. `quiet=` must not be used, because gfortran rejects it with `-std=f2008`, which users may choose for their whole project. `STOP 1` therefore appears on the standard error, and gfortran may add a note about floating-point exceptions.
-- `cmdstat` must be examined as well as `exitstat`. If the child was not started, it must be an internal error. `cmdstat` and `cmdmsg` must always be passed to `execute_command_line`. Without them, the parent stops when the call fails.
-- The names of temporary files must not collide in simultaneous runs. The time alone may collide, so the name must be changed until the file is opened with `status="new"`.
-- To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell. It has not been checked except on Linux.
+- `cmdstat` must be examined as well as `exitstat`. If the child was not started, it must be an internal error. However, gfortran also sets `cmdstat` if a child that was started ends with exit code 126 or 127. The child was therefore started if it has written a record, regardless of `cmdstat`. ifx does not set `exitstat` if the exit code is 127, so the variable must be 127 before the call. `cmdstat` and `cmdmsg` must always be passed to `execute_command_line`. Without them, the parent stops when the call fails.
+- Simultaneous runs must not use the same temporary files. Each run creates its own directory with `mkdir`, whose name contains the time, and changes the name until `mkdir` succeeds. `open` with `status="new"` is not sufficient, because with ifx 2026.3 two simultaneous runs may both create the same file.
+- To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell, and so does the quotation of the names of the files. Windows is recognized by the environment variable `OS`.
+- The command for the POSIX shell must end with `; exit $?`. A shell may replace itself with the last command, as bash does for commands without redirection. If a signal then ended the child, gfortran would return the raw status, such as 9, instead of 137, and the signal would not be detected.
+- If a test changes the current directory, a relative path of the record file becomes invalid, and the run ends with an internal error. An absolute path for `--work-directory` avoids this.
+- `error stop` with a code that is not a constant is not allowed in Fortran 2008. The exit codes must therefore be constants.
 - The parent must `flush` the standard output before starting a child, so that the outputs of the parent and the child are not mixed.
 - An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by CTest. The test that was running is the last name shown on the standard output (RUN-12). Stopping only the parent leaves the child in the infinite loop, so the whole process group must be stopped. The README must explain this.
 
@@ -111,6 +138,10 @@ The format of `--report` is tab-separated text. The first line is the header, an
 name	result	check_count	failure_count	exit_code	message
 test_error.test_initial_status	PASS	2	0		
 ```
+
+- `check_count` and `failure_count` are the numbers of all executed assertions and of the failed ones. `check_count` must be empty for a test that ended before its end, because it is unknown. `failure_count` is then the number of failures before the end.
+- `exit_code` is the exit code of a test that ended before its end, and empty for the others.
+- `message` is the reason of the result. It is empty for `PASS`.
 
 Tabs and line breaks in values must be replaced with blanks. If JUnit XML is needed later, it will be converted on the Python side.
 
@@ -146,6 +177,9 @@ Results change in the following cases. In each case, a failure that was missed b
 |---|---|
 | An array that contains NaN is a failure | False successes disappear |
 | Strings that differ in trailing blanks are a failure, including arrays of strings | Use `trim` for a comparison that ignores blanks |
+| A tolerance that is negative, NaN, or infinite is a failure | False successes disappear |
+| Equal values are equal with `tol=0` | False failures disappear |
+| Infinities of the same sign are equal | False failures disappear |
 | A test without assertions is a failure | `error_stop` tests are not affected |
 | A test that ends before its end is a failure | False successes disappear |
 | `fortest_main.f90` is necessary | The `fortest` command creates it automatically |

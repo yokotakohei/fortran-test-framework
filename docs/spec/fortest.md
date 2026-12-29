@@ -2,6 +2,8 @@
 
 This document specifies fortest. The design is described in [`docs/design.md`](../design.md).
 
+Some items are not implemented yet.
+
 - "Must" marks a requirement, and "may" marks an option.
 - Every item has a number, and tests refer to it. Numbers must not be reassigned, and the number of a withdrawn item must not be reused.
 
@@ -101,6 +103,9 @@ A timeout is not the result of a test. It is a failure of the whole run (COMMAND
   - The standard error contains `Program received signal`.
   - `code` is not specified, and the exit code represents termination by a signal.
 - **RESULT-11** A procedure may call `call skip_test("reason")` to make its result `SKIP`. The call must take effect when the procedure runs to its end, also in `error_stop` and `x_fail` tests. If an assertion has already failed, `FAIL` must take precedence. After the call, the procedure must `return` by itself. If the test ends before its end after the call, it must be judged as if `skip_test` had not been called.
+- **RESULT-12** `stop` with a nonzero exit code must be treated in the same way as `error stop`, because some compilers give both the same exit code and the same output. `code` and `message` must be compared in the same way.
+- **RESULT-13** An `error_stop` test must be judged only by the standard error of that test. The output of other tests must not affect it.
+- **RESULT-14** A call of `reset_stats` in a test must not affect the result of the test. Assertions executed before the call must still count.
 
 RESULT-10 depends on the output of the compiler's runtime library, so a runtime error may be missed with an unknown compiler. The README must recommend adding `code` or `message` to `error_stop`.
 
