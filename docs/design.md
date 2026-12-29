@@ -1,8 +1,8 @@
 # fortest design
 
-This document describes the redesign of fortest, not the current code. The behavior is specified in [`docs/spec/fortest.md`](spec/fortest.md).
+This document describes the design of fortest. The behavior is specified in [`docs/spec/fortest.md`](spec/fortest.md).
 
-"Must" marks a requirement, and "may" marks an option. A1 to A7 are defects of version 0.1.0, described and reproduced in [`fortest/tests/test_missed_failures.py`](../fortest/tests/test_missed_failures.py).
+"Must" marks a requirement, and "may" marks an option.
 
 ## Overview
 
@@ -18,13 +18,15 @@ The responsibilities are divided as follows.
 - **Python**: finds the tests and generates the main program. Calls the build system. Watches for a timeout. **It does not judge success or failure**, except when it stops the run because of a timeout.
 - **Fortran**: assertions, execution, judgment, summary, and exit code.
 
+With fpm, the command starts the executable directly instead of through `fpm test`. This allows it to stop the whole process group after a timeout, and to distinguish a failed build from a failed test.
+
 The generated file is kept in the repository, so `fpm test` and `ctest` work without Python. A file that was not regenerated is found by running `fortest generate --check` in CI.
 
 ## Fortran modules
 
 | Module | Role |
 |---|---|
-| `fortest_assertions` | Public assertion procedures. Keeps its current name |
+| `fortest_assertions` | Public assertion procedures. The name must not change (COMPAT-1) |
 | `fortest_comparison` | Procedures that compare values and convert them to strings. They must have no side effects |
 | `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping) |
 | `fortest_runner` | Receives the list of tests, and runs, judges, and summarizes them |
@@ -94,7 +96,7 @@ This judgment depends on the output of the compiler. The strings must be gathere
 
 Notes:
 
-- `stop 1, quiet=.true.` must be used to end after a failure. With both compilers, it was confirmed to end with exit code 1 and without output to the standard error.
+- `stop 1` must be used to end after a failure. `quiet=` must not be used, because gfortran rejects it with `-std=f2008`, which users may choose for their whole project. `STOP 1` therefore appears on the standard error, and gfortran may add a note about floating-point exceptions.
 - `cmdstat` must be examined as well as `exitstat`. If the child was not started, it must be an internal error. `cmdstat` and `cmdmsg` must always be passed to `execute_command_line`. Without them, the parent stops when the call fails.
 - The names of temporary files must not collide in simultaneous runs. The time alone may collide, so the name must be changed until the file is opened with `status="new"`.
 - To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell. It has not been checked except on Linux.
@@ -130,8 +132,8 @@ Tabs and line breaks in values must be replaced with blanks. If JUnit XML is nee
 
 | Alternative | Reason for rejection |
 |---|---|
-| Keep the current method, and fix only the parsing and the handling of exit codes | It stays slow because every test is compiled separately, compiler flags in `fpm.toml` still have no effect, and ifx still does not work |
-| Python judges success from the output | This is the very cause of A1. The output of the tests is mixed in |
+| Compile a separate program for each test, by calling the compiler directly | It is slow, compiler flags in `fpm.toml` have no effect, and every compiler needs its own options |
+| Python judges success from the output | Failures are overlooked, because the output of the tests is mixed in, and a test that ends too early looks like a test without failures |
 | Run everything in one process | After abnormal termination the remaining tests are not run, and `stop` is not distinguished from success |
 | Use `fork` or signals of C | It is no longer Fortran only, and does not work on Windows |
 | Do not keep the generated file in the repository | Python becomes necessary to run the tests |
@@ -143,7 +145,7 @@ Results change in the following cases. In each case, a failure that was missed b
 | Change | Effect |
 |---|---|
 | An array that contains NaN is a failure | False successes disappear |
-| Strings that differ in trailing blanks are a failure | Use `trim` for a comparison that ignores blanks |
+| Strings that differ in trailing blanks are a failure, including arrays of strings | Use `trim` for a comparison that ignores blanks |
 | A test without assertions is a failure | `error_stop` tests are not affected |
 | A test that ends before its end is a failure | False successes disappear |
 | `fortest_main.f90` is necessary | The `fortest` command creates it automatically |

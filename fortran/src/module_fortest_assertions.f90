@@ -1,9 +1,8 @@
+! The modules are in one file, because the fortest command compiles only this file.
+
 !> Comparison of values and conversion of values to strings.
 !>
 !> The procedures have no side effects.
-!>
-!> The modules of this file are kept together until the old fortest command,
-!> which compiles only this file, is removed.
 module fortest_comparison
     use, intrinsic :: iso_fortran_env, only : int8, int16, int32, int64, real32, real64
     implicit none
@@ -15,9 +14,13 @@ module fortest_comparison
     public :: is_same_string
     public :: to_string
 
-    !> Bits of positive infinity. NaN has larger bits, apart from the sign.
+    ! NaN and infinity are recognized from their bits. In optimized code, compilers
+    ! may assume that they do not occur, and remove ieee_is_nan and comparisons.
+    ! Apart from the sign, the bits of NaN are larger than those of infinity.
+
+    !> Bits of positive infinity in real32.
     integer(int32), parameter :: infinity_bits_real32 = int(z"7F800000", int32)
-    !> Bits of positive infinity. NaN has larger bits, apart from the sign.
+    !> Bits of positive infinity in real64.
     integer(int64), parameter :: infinity_bits_real64 = int(z"7FF0000000000000", int64)
 
     !> Whether a real number is NaN.
@@ -32,13 +35,17 @@ module fortest_comparison
         module procedure is_infinite_real64
     end interface
 
-    !> Whether a tolerance is neither negative nor NaN.
+    !> Whether a tolerance is finite and not negative.
     interface is_valid_tolerance
         module procedure is_valid_tolerance_real32
         module procedure is_valid_tolerance_real64
     end interface
 
     !> Whether two values are equal within the tolerances.
+    !>
+    !> Numbers are equal if their difference is at most max(tol, rtol * abs(expected)).
+    !> NaN is equal to nothing. Infinity is equal only to infinity of the same sign.
+    !> The parts of complex numbers are compared separately.
     interface is_close
         module procedure is_close_real32
         module procedure is_close_real64
@@ -63,9 +70,6 @@ module fortest_comparison
 contains
 
     !> Whether a real32 number is NaN.
-    !>
-    !> The bits are examined, because compilers may assume in optimized code that
-    !> NaN does not occur, and then remove ieee_is_nan and comparisons.
     pure function is_nan_real32(value) result(is_true)
         !> Value to examine.
         real(real32), intent(in) :: value
@@ -77,7 +81,7 @@ contains
     end function
 
 
-    !> Whether a real32 number is infinite. See is_nan_real32 for the use of bits.
+    !> Whether a real32 number is positive or negative infinity.
     pure function is_infinite_real32(value) result(is_true)
         !> Value to examine.
         real(real32), intent(in) :: value
@@ -89,15 +93,15 @@ contains
     end function
 
 
-    !> Whether a real32 tolerance is neither negative nor NaN.
+    !> Whether a real32 tolerance is finite and not negative.
     pure function is_valid_tolerance_real32(tolerance) result(is_valid)
         !> Tolerance to examine.
         real(real32), intent(in) :: tolerance
         !> Whether the tolerance can be used.
         logical :: is_valid
 
-        ! NaN is examined first, because a comparison with it means nothing.
-        if (is_nan(tolerance)) then
+        ! NaN and infinity are examined first, because optimized code may compare them wrongly.
+        if (is_nan(tolerance) .or. is_infinite(tolerance)) then
             is_valid = .false.
         else
             is_valid = tolerance >= 0.0_real32
@@ -133,9 +137,6 @@ contains
 
 
     !> Whether a real64 number is NaN.
-    !>
-    !> The bits are examined, because compilers may assume in optimized code that
-    !> NaN does not occur, and then remove ieee_is_nan and comparisons.
     pure function is_nan_real64(value) result(is_true)
         !> Value to examine.
         real(real64), intent(in) :: value
@@ -147,7 +148,7 @@ contains
     end function
 
 
-    !> Whether a real64 number is infinite. See is_nan_real64 for the use of bits.
+    !> Whether a real64 number is positive or negative infinity.
     pure function is_infinite_real64(value) result(is_true)
         !> Value to examine.
         real(real64), intent(in) :: value
@@ -159,15 +160,15 @@ contains
     end function
 
 
-    !> Whether a real64 tolerance is neither negative nor NaN.
+    !> Whether a real64 tolerance is finite and not negative.
     pure function is_valid_tolerance_real64(tolerance) result(is_valid)
         !> Tolerance to examine.
         real(real64), intent(in) :: tolerance
         !> Whether the tolerance can be used.
         logical :: is_valid
 
-        ! NaN is examined first, because a comparison with it means nothing.
-        if (is_nan(tolerance)) then
+        ! NaN and infinity are examined first, because optimized code may compare them wrongly.
+        if (is_nan(tolerance) .or. is_infinite(tolerance)) then
             is_valid = .false.
         else
             is_valid = tolerance >= 0.0_real64
@@ -240,7 +241,7 @@ contains
     end function
 
 
-    !> Whether two strings are equal, including their lengths.
+    !> Whether two strings are equal, including their lengths and trailing blanks.
     pure function is_same_string(actual, expected) result(is_true)
         !> Actual string.
         character(len=*), intent(in) :: actual
@@ -454,7 +455,8 @@ end module fortest_state
 
 !> Assertions for tests.
 !>
-!> A failed assertion is shown and counted, and the test continues.
+!> Every assertion shows its name and whether it passed, and is counted.
+!> A failed assertion also shows the reason, and the test continues.
 module fortest_assertions
     use, intrinsic :: iso_fortran_env, only : int8, int16, int32, int64, real32, real64
     use fortest_comparison, only : is_close, is_nan, is_same_string, is_valid_tolerance, to_string
@@ -492,6 +494,12 @@ module fortest_assertions
     real(real64), parameter :: default_tolerance_real64 = 1.0e-12_real64
 
     !> Assert that two scalars are equal.
+    !>
+    !> Real numbers are equal if their difference is at most
+    !> max(tol, rtol * abs(expected)). NaN is equal to nothing, and infinity only to
+    !> infinity of the same sign. The parts of complex numbers are compared separately.
+    !> A tolerance that is negative, NaN, or infinite makes the assertion fail.
+    !> Strings are equal only if their lengths are equal, too.
     interface assert_equal
         module procedure assert_equal_int8
         module procedure assert_equal_int16
@@ -506,6 +514,10 @@ module fortest_assertions
     end interface
 
     !> Assert that two one-dimensional arrays are equal.
+    !>
+    !> The sizes must be equal, and the elements are compared as by assert_equal.
+    !> A failure shows the first mismatch, with an index counted from 1, and the
+    !> number of mismatches.
     interface assert_array_equal
         module procedure assert_array_equal_int8
         module procedure assert_array_equal_int16
@@ -605,7 +617,7 @@ contains
         real(real32) :: relative
         logical :: is_valid
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
@@ -631,7 +643,7 @@ contains
         real(real64) :: relative
         logical :: is_valid
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
@@ -657,7 +669,7 @@ contains
         real(real32) :: relative
         logical :: is_valid
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
@@ -683,7 +695,7 @@ contains
         real(real64) :: relative
         logical :: is_valid
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
@@ -733,7 +745,7 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -767,7 +779,7 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -801,7 +813,7 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -835,7 +847,7 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -876,11 +888,11 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -921,11 +933,11 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -966,11 +978,11 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -1011,11 +1023,11 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Invalid tolerances are already reported as a failure.
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
         call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
         if (.not. is_valid) return
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -1049,7 +1061,7 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -1083,7 +1095,7 @@ contains
         integer :: mismatch_count
         integer :: position
 
-        ! Arrays of different sizes are already reported as a failure.
+        ! If the sizes differ, has_same_size has recorded the failure.
         if (.not. has_same_size(size(actual), size(expected), test_name)) return
 
         ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
@@ -1186,7 +1198,7 @@ contains
         ! An assertion with an invalid tolerance fails, because it cannot be judged.
         is_valid = is_valid_tolerance(absolute) .and. is_valid_tolerance(relative)
         if (.not. is_valid) then
-            call report_fail(test_name, "Invalid tolerance (negative or NaN): tol = " &
+            call report_fail(test_name, "Invalid tolerance (negative, NaN, or infinite): tol = " &
                 // to_string(absolute) // ", rtol = " // to_string(relative))
         end if
     end subroutine
@@ -1217,7 +1229,7 @@ contains
         ! An assertion with an invalid tolerance fails, because it cannot be judged.
         is_valid = is_valid_tolerance(absolute) .and. is_valid_tolerance(relative)
         if (.not. is_valid) then
-            call report_fail(test_name, "Invalid tolerance (negative or NaN): tol = " &
+            call report_fail(test_name, "Invalid tolerance (negative, NaN, or infinite): tol = " &
                 // to_string(absolute) // ", rtol = " // to_string(relative))
         end if
     end subroutine
@@ -1312,7 +1324,9 @@ contains
     end subroutine
 
 
-    !> Show the number of assertions, and end the program if one has failed.
+    !> Show the numbers of passed and failed assertions.
+    !>
+    !> By default, the program ends with exit code 1 if an assertion has failed.
     subroutine print_summary(stop_on_failure)
         !> Whether to end the program with exit code 1 after a failure (default: true).
         logical, intent(in), optional :: stop_on_failure
@@ -1326,10 +1340,10 @@ contains
         print "(A,A,I4,A)", color_red, label_fail, get_failed_count(), color_reset
         print "(A)", separation_line
 
-        ! End the program by default, so that a failure is not overlooked.
+        ! Without a nonzero exit code, scripts and CI would overlook the failure.
         is_stopping = .true.
         if (present(stop_on_failure)) is_stopping = stop_on_failure
-        if (is_stopping .and. get_failed_count() > 0) stop 1, quiet=.true.
+        if (is_stopping .and. get_failed_count() > 0) stop 1
     end subroutine
 
 

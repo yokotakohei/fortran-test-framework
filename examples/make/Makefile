@@ -7,7 +7,7 @@
 
 # Compiler
 FC = gfortran
-FFLAGS = -Wall -std=f2018 -J$(MOD_DIR)
+FFLAGS = -Wall -std=f2008 -J$(MOD_DIR)
 
 # Directories
 SRC_DIR = src

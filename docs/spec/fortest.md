@@ -1,10 +1,9 @@
 # fortest specification
 
-This document specifies the redesigned fortest. Some items are not implemented yet. The design is described in [`docs/design.md`](../design.md).
+This document specifies fortest. The design is described in [`docs/design.md`](../design.md).
 
 - "Must" marks a requirement, and "may" marks an option.
 - Every item has a number, and tests refer to it. Numbers must not be reassigned, and the number of a withdrawn item must not be reused.
-- A1 to A7 are defects of version 0.1.0. They are described and reproduced in [`fortest/tests/test_missed_failures.py`](../../fortest/tests/test_missed_failures.py).
 
 ## Writing tests
 
@@ -65,7 +64,7 @@ A directive is written as `!@name` in the consecutive comments immediately befor
 - **DIRECTIVE-5** `x_fail` and `skip` may have the condition `compiler=gfortran` or `compiler=ifx`. The condition and the reason are separated by `: `. If the condition does not hold, the test must be treated as if it had no directive. The condition must be evaluated at run time, and the generated file must be the same for all compilers.
 - **DIRECTIVE-6** An unknown directive, including a misspelled one, must make generation fail with an error. It must not be silently ignored.
 - **DIRECTIVE-7** The first line of the `!>` comment must be shown in the results as the description of the test. Without such a comment, only the procedure name must be shown.
-- **DIRECTIVE-8** A procedure with `error_stop` in its name must be treated as if it had `!@error_stop`, even without the directive. This keeps compatibility with earlier versions.
+- **DIRECTIVE-8** A procedure with `error_stop` in its name must be treated as if it had `!@error_stop`, even without the directive.
 - **DIRECTIVE-9** Several directives must be handled in the following order.
   1. If there is a `skip` whose condition holds, the test must not be executed, regardless of the other directives.
   2. `PASS`, `FAIL`, or `ERROR` must be determined according to `error_stop`.
@@ -87,16 +86,16 @@ The result of a test must be exactly one of the following.
 
 A timeout is not the result of a test. It is a failure of the whole run (COMMAND-6).
 
-- **RESULT-1** If a test has several assertions and at least one fails, the result must be `FAIL`, regardless of the order of the failures (A1).
+- **RESULT-1** If a test has several assertions and at least one fails, the result must be `FAIL`, regardless of the order of the failures.
 - **RESULT-2** After an assertion fails, the rest of the test must continue. All failed assertions must be shown.
-- **RESULT-3** A test that ends without executing any assertion must be `FAIL`, and this reason must be shown (A7).
-- **RESULT-4** A test that ends before its end must be `ERROR`, regardless of the assertions executed so far. This includes `stop` with exit code 0 (A2, A3).
+- **RESULT-3** A test that ends without executing any assertion must be `FAIL`, and this reason must be shown.
+- **RESULT-4** A test that ends before its end must be `ERROR`, regardless of the assertions executed so far. This includes `stop` with exit code 0.
 - **RESULT-5** If a test terminates abnormally, all remaining tests must still be executed.
 - **RESULT-6** `X_PASS` must make the whole run fail. This prevents a directive from being left behind after the defect is fixed.
 - **RESULT-7** The reasons of `X_FAIL` and `SKIP` must be shown.
 - **RESULT-8** An `error_stop` test must be `PASS` if it ends before its end and has no failed assertion. If it runs to its end, it must be `FAIL`. It may have no assertions.
 - **RESULT-9** If `error_stop` has `code` or `message`, the test must be `PASS` only if they also match.
-- **RESULT-10** An `error_stop` test must be `ERROR` in the following cases (A4). The first three apply even if `code` or `message` is specified.
+- **RESULT-10** An `error_stop` test must be `ERROR` in the following cases. The first three apply even if `code` or `message` is specified.
   - It ended with `stop` and exit code 0.
   - The standard error has a line that starts with `Fortran runtime error:` or `forrtl: severe`.
   - The standard error contains `Program received signal`.
@@ -107,22 +106,22 @@ RESULT-10 depends on the output of the compiler's runtime library, so a runtime 
 
 ## Assertions (ASSERT)
 
-The order and the names of the arguments must be the same as in version 0.1.0 (`actual, expected, test_name, tol`).
+The arguments of `assert_equal` and `assert_array_equal` must have the names and the order `actual, expected, test_name, tol, rtol`. `tol` and `rtol` are optional, and exist only for real and complex numbers.
 
 - **ASSERT-1** `assert_equal` must compare scalars of `int8`, `int16`, `int32`, `int64`, `real32`, `real64`, `complex(real32)`, `complex(real64)`, `logical`, and `character`.
-- **ASSERT-2** `assert_array_equal` must compare one-dimensional arrays of the same types (`logical` is added).
+- **ASSERT-2** `assert_array_equal` must compare one-dimensional arrays of the same types as ASSERT-1.
 - **ASSERT-3** Arrays of different sizes must be a failure, and both sizes must be shown. Two arrays of size 0 must be a success.
 - **ASSERT-4** Real numbers must be regarded as equal if `abs(actual - expected) <= max(tol, rtol * abs(expected))`. Equality is included, so that identical values are equal with `tol=0`.
-- **ASSERT-5** If both `tol` and `rtol` are omitted, the absolute tolerance of version 0.1.0 must be used (1e-12 for `real64`, and the default of version 0.1.0 for `real32`). If only `rtol` is specified, `tol` must be 0.
-- **ASSERT-6** If one or both values are NaN, the assertion must fail. The same applies to arrays and complex numbers (A5).
+- **ASSERT-5** If both `tol` and `rtol` are omitted, the absolute tolerance must be 1e-6 for `real32` and 1e-12 for `real64`. If only `rtol` is specified, `tol` must be 0.
+- **ASSERT-6** If one or both values are NaN, the assertion must fail. The same applies to arrays and complex numbers.
 - **ASSERT-7** Infinities of the same sign must be regarded as equal, although their difference is NaN. An infinity and a finite value must be a failure, regardless of the tolerance.
 - **ASSERT-8** For complex numbers, ASSERT-4 must be applied to the real part and the imaginary part separately.
-- **ASSERT-9** Strings must be compared including their lengths. A difference in trailing blanks must be a failure, and quotation marks and lengths must be shown so that the difference in blanks is visible (A6).
+- **ASSERT-9** Strings must be compared including their lengths. A difference in trailing blanks must be a failure, and quotation marks and lengths must be shown so that the difference in blanks is visible.
 - **ASSERT-10** If arrays are not equal, the index and the values of the first mismatch and the number of mismatches must be shown.
 - **ASSERT-11** Real numbers must be shown with enough digits to distinguish the values.
 - **ASSERT-12** `assert_nan(actual, test_name)` must succeed only for NaN. It must accept `real32` and `real64` scalars.
-- **ASSERT-13** `assert_true` and `assert_false` must be the same as in version 0.1.0.
-- **ASSERT-14** A negative or NaN `tol` or `rtol` must make the assertion fail, and this reason must be shown.
+- **ASSERT-13** `assert_true(condition, test_name)` must succeed only if the condition is true, and `assert_false(condition, test_name)` only if it is false. A failure must show the expected and the actual logical value.
+- **ASSERT-14** A negative, NaN, or infinite `tol` or `rtol` must make the assertion fail, and this reason must be shown. Only this reason must be shown, and the values and the sizes of arrays must not be compared.
 - **ASSERT-15** If an assertion has failed, `print_summary` must end the program with exit code 1 after showing the counts. With the argument `stop_on_failure=.false.`, it must return instead.
 
 ## Generation (GENERATE)
@@ -160,20 +159,21 @@ This section specifies the behavior of the main program of the tests, which is t
 - **COMMAND-1** `fortest [directory]` must generate, build, and run in sequence. If the directory is omitted, the target must be `test`.
 - **COMMAND-2** Building must be left to the standard commands of the build system that is found. fortest must not call the compiler directly.
   - **`fpm.toml` is found**: the command must run `fpm test fortest_main --runner "echo fortest-executable:"`. This only builds, and shows the location of the executable as `fortest-executable: <path>`. The command must then start that executable directly, in the directory of the project. If the build fails, this line is not shown and the exit code is 1.
-  - **`CMakeLists.txt` is found**: the command must run `cmake --build <build directory>`, and then `ctest --test-dir <build directory> --output-on-failure --timeout <seconds>`.
+  - **`CMakeLists.txt` is found**: the command must run `cmake --build <build directory>`, and then `ctest --output-on-failure --no-tests=error --timeout <seconds>` in the build directory.
 - **COMMAND-3** If the build fails, the command must show its output, and the exit code must be 2. It must not run the result of a previous build.
 - **COMMAND-4** If no build system is found, the command must show how to use `fortest generate`, and the exit code must be 2.
 - **COMMAND-5** `--compiler` and `--flag` must be passed to fpm. With CMake, the command must show that they are not available, and the exit code must be 2, because they are determined at configuration time.
 - **COMMAND-6** When `--timeout seconds` has passed, the command must stop the run including its child processes, and end with exit code 1. The same applies if the test that timed out is an `x_fail` test. The default must be 300 seconds, and the build time must not be included. The number of tests and the file of `--report` are not produced, and the command must say so.
   - With fpm, the command must start the main program in a new process group and stop the whole group. It must pass a temporary directory with `--work-directory`, and delete it at the end.
-  - With CMake, CTest stops the run including its child processes.
+  - With CMake, CTest stops the run including its child processes. `--timeout` is the limit for each test of CTest, and the property `TIMEOUT` of a test takes precedence. Since `fortest_main` is registered as one test, it is the limit for all tests of fortest.
   - The test that was running is known from the output of RUN-12.
 - **COMMAND-7** With fpm, the command must return the exit code of the main program unchanged. With CMake, it must return 1 if `ctest` fails.
 - **COMMAND-8** `--filter`, `--list`, `--report`, `--no-isolation`, and `--no-color` must be passed to the main program with fpm. They are not available with CMake, so the command must show how to start the executable directly, and the exit code must be 2.
 - **COMMAND-9** Arguments must be handled as follows.
   - Individual files and patterns are not accepted. If one is given, the command must refer to `--filter`, and the exit code must be 2.
   - `--build-dir` must be the build directory of CMake. The default must be `build`. If it is given with fpm, the exit code must be 2.
-  - `-v` must show the commands that are executed. `--version` must be the same as in version 0.1.0.
+  - `-v` must show the commands that are executed. `--version` must show `fortest` and its version, and end with exit code 0.
+- **COMMAND-10** With CMake, the command must obtain the list of tests with `ctest --show-only=json-v1` before running them, and must check that the `command` of a test contains the executable of `fortest_main`. Otherwise, it must show how to write `add_test`, and the exit code must be 2. `--no-tests=error` alone does not notice this if other tests are registered.
 
 ## Compatibility (COMPAT)
 

@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The current version and its tests call the compiler by the name "gfortran".
+      # The fortest command and its tests call the compiler by the name "gfortran".
       - name: Install gfortran
         run: |
           sudo apt-get update
@@ -43,7 +43,7 @@ jobs:
         working-directory: fortest
         run: python -m pytest -rsx
 
-  # The old command does not work with ifx, so only the assertion library is tested.
+  # The fortest command calls gfortran, so only the assertion library is tested with ifx.
   assertions-ifx:
     name: assertions (ifx)
     runs-on: ubuntu-24.04

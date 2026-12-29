@@ -1,13 +1,13 @@
 """
 Tests of the assertion library (ASSERT-1 to ASSERT-15).
 
-All cases are compiled into one program, which executes the single case given
-as its argument. Each case is therefore judged from outside, by the counts and
-the exit code of its own process, while the compiler runs only once per set of
-optimization flags.
-
 The compiler is taken from the environment variable FC (default: gfortran).
 """
+
+# All cases are compiled into one program, which executes the single case given as
+# its argument. Each case is therefore judged from outside, by the counts and the
+# exit code of its own process, while the compiler runs only once per set of
+# optimization flags.
 
 import os
 import re
@@ -25,10 +25,11 @@ LIBRARY_SOURCE: Path = (
     Path(__file__).resolve().parents[2] / "fortran" / "src" / "module_fortest_assertions.f90"
 )
 
-# Flags that report code outside Fortran 2018 and every warning.
-WARNING_FLAGS: dict[str, list[str]] = {
-    "gfortran": ["-std=f2018", "-Wall", "-Wextra"],
-    "ifx": ["-stand", "f18", "-warn", "all"],
+# Flags that report every warning and code outside the standard. The library must
+# also compile in projects that build everything as Fortran 2008.
+WARNING_FLAGS: dict[str, list[list[str]]] = {
+    "gfortran": [["-std=f2018", "-Wall", "-Wextra"], ["-std=f2008", "-Wall", "-Wextra"]],
+    "ifx": [["-stand", "f18", "-warn", "all"]],
 }
 
 # The second set lets the compiler assume that NaN and infinity do not occur.
@@ -57,11 +58,14 @@ class Case:
         Whether the assertion must pass
     shows : tuple[str, ...]
         Texts that must appear in the output
+    hides : tuple[str, ...]
+        Texts that must not appear in the output
     """
     name: str
     statement: str
     passes: bool
     shows: tuple[str, ...] = ()
+    hides: tuple[str, ...] = ()
 
 
 def create_type_cases() -> list[Case]:
@@ -73,22 +77,33 @@ def create_type_cases() -> list[Case]:
     list[Case]
         Equal and different scalars and arrays of each type
     """
-    # Two different values of each type.
-    values: dict[str, tuple[str, str]] = {
-        "int8": ("1_int8", "2_int8"),
-        "int16": ("1_int16", "2_int16"),
-        "int32": ("1_int32", "2_int32"),
-        "int64": ("1_int64", "9223372036854775807_int64"),
-        "real32": ("1.0_real32", "2.0_real32"),
-        "real64": ("1.0_real64", "2.0_real64"),
-        "complex32": ("(1.0_real32, 1.0_real32)", "(1.0_real32, 2.0_real32)"),
-        "complex64": ("(1.0_real64, 1.0_real64)", "(2.0_real64, 1.0_real64)"),
-        "logical": (".true.", ".false."),
-        "character": ('"a"', '"b"'),
+    # Two different values of each type, and how each of them is shown.
+    one32, two32 = "1.00000000E+000", "2.00000000E+000"
+    one64, two64 = "1.0000000000000000E+000", "2.0000000000000000E+000"
+    values: dict[str, tuple[str, str, str, str]] = {
+        "int8": ("1_int8", "2_int8", "1", "2"),
+        "int16": ("1_int16", "2_int16", "1", "2"),
+        "int32": ("1_int32", "2_int32", "1", "2"),
+        "int64": ("1_int64", "9223372036854775807_int64", "1", "9223372036854775807"),
+        "real32": ("1.0_real32", "2.0_real32", one32, two32),
+        "real64": ("1.0_real64", "2.0_real64", one64, two64),
+        "complex32": (
+            "(1.0_real32, 1.0_real32)", "(1.0_real32, 2.0_real32)",
+            f"({one32}, {one32})", f"({one32}, {two32})",
+        ),
+        "complex64": (
+            "(1.0_real64, 1.0_real64)", "(2.0_real64, 1.0_real64)",
+            f"({one64}, {one64})", f"({two64}, {one64})",
+        ),
+        "logical": (".true.", ".false.", "TRUE", "FALSE"),
+        "character": ('"a"', '"b"', '"a" (length 1)', '"b" (length 1)'),
     }
 
     cases: list[Case] = []
-    for type_name, (first, second) in values.items():
+    for type_name, (first, second, shown_first, shown_second) in values.items():
+        # The first value is always the actual one, so that exchanged values are noticed.
+        shown_values = f"expected = {shown_second} vs actual = {shown_first}"
+
         # Scalars.
         cases += [
             Case(f"1_{type_name}_equal", f'call assert_equal({first}, {first}, "t")', True),
@@ -96,7 +111,7 @@ def create_type_cases() -> list[Case]:
                 f"1_{type_name}_different",
                 f'call assert_equal({first}, {second}, "t")',
                 False,
-                ("expected = ", "actual = "),
+                (shown_values,),
             ),
         ]
         # Arrays. The mismatches are the second and the third of three elements.
@@ -111,7 +126,7 @@ def create_type_cases() -> list[Case]:
                 f"call assert_array_equal([{first}, {first}, {first}], "
                 f'[{first}, {second}, {second}], "t")',
                 False,
-                ("index 2:", "2 of 3 elements differ"),
+                (f"index 2: {shown_values} (2 of 3 elements differ)",),
             ),
             Case(
                 f"3_{type_name}_sizes",
@@ -195,7 +210,6 @@ def create_real_cases() -> list[Case]:
         add("7_opposite_sign", f"{inf}; -{inf}; tol=huge({one})", False)
         add("7_infinity_actual", f"{inf}; {one}; tol=huge({one})", False, "Infinity")
         add("7_infinity_expected", f"{one}; {inf}; rtol=0.5_{kind}", False, "Infinity")
-        add("7_infinite_tol", f"{inf}; {one}; tol={inf}", False)
 
         # ASSERT-8 Each part of a complex number is compared by itself.
         def part(real_part: str, imaginary_part: str) -> str:
@@ -216,9 +230,17 @@ def create_real_cases() -> list[Case]:
         add("11_digits", f"{close}_{kind}; {one}; tol=0.0_{kind}", False, digits)
 
         # ASSERT-14 Invalid tolerances fail even if the values are equal.
-        for option in ("tol", "rtol"):
-            add(f"14_negative_{option}", f"{one}; {one}; {option}=-1.0_{kind}", False, "tolerance")
-            add(f"14_nan_{option}", f"{one}; {one}; {option}={nan}", False, "tolerance")
+        for option, label in [("tol", ": tol = "), ("rtol", ", rtol = ")]:
+            for value_name, value, shown in [
+                ("negative", f"-1.0_{kind}", "-1.0"),
+                ("nan", nan, "NaN"),
+                ("infinite", inf, "Infinity"),
+                ("negative_infinite", f"-{inf}", "-Infinity"),
+            ]:
+                add(
+                    f"14_{value_name}_{option}", f"{one}; {one}; {option}={value}", False,
+                    "Invalid tolerance", f"{label}{shown}",
+                )
         add("14_complex", f"{part('1.0', '1.0')}; {part('1.0', '1.0')}; tol=-1.0_{kind}", False, "tolerance")
         cases.append(Case(
             f"14_empty_array_{kind}",
@@ -226,11 +248,19 @@ def create_real_cases() -> list[Case]:
             False,
             ("tolerance",),
         ))
+        # Only the invalid tolerance is shown, not the difference of the sizes.
+        cases.append(Case(
+            f"14_different_sizes_{kind}",
+            f'call assert_array_equal([{one}, {one}], [{one}], "t", tol=-1.0_{kind})',
+            False,
+            ("tolerance",),
+            hides=("sizes",),
+        ))
 
         # ASSERT-12 assert_nan.
         cases += [
             Case(f"12_nan_{kind}", f'call assert_nan({nan}, "t")', True),
-            Case(f"12_number_{kind}", f'call assert_nan({one}, "t")', False, ("actual = 1.0",)),
+            Case(f"12_number_{kind}", f'call assert_nan({one}, "t")', False, ("expected = NaN vs actual = 1.0",)),
             Case(f"12_infinity_{kind}", f'call assert_nan({inf}, "t")', False, ("Infinity",)),
         ]
     return cases
@@ -248,7 +278,7 @@ OTHER_CASES: list[Case] = [
     Case("9_empty_and_blank", 'call assert_equal("", " ", "t")', False, ("(length 0)", "(length 1)")),
     Case("9_array", 'call assert_array_equal(["a", "b"], ["a ", "b "], "t")', False,
          ("index 1:", '"a " (length 2)', "2 of 2 elements differ")),
-    # Longer than the fixed buffers of version 0.1.0.
+    # Long strings must not be truncated.
     Case("9_long_array", 'call assert_array_equal([repeat("a", 500)], [repeat("b", 500)], "t")', False,
          ('"' + "b" * 500 + '"',)),
     # ASSERT-10 The index is counted from 1, also for a section.
@@ -260,7 +290,7 @@ OTHER_CASES: list[Case] = [
     Case("13_not_true", 'call assert_true(.false., "t")', False, ("Expected TRUE, got FALSE",)),
     Case("13_false", 'call assert_false(.false., "t")', True),
     Case("13_not_false", 'call assert_false(.true., "t")', False, ("Expected FALSE, got TRUE",)),
-    # The names of the arguments do not change.
+    # The arguments may be given by name.
     Case("0_keywords", 'call assert_equal(actual=1.0, expected=1.0, test_name="t", tol=0.0)', True),
 ]
 
@@ -449,6 +479,8 @@ def test_assertion(executable: Path, case: Case) -> None:
     # The reason of a failure is shown.
     for text in case.shows:
         assert text in output
+    for text in case.hides:
+        assert text not in output
 
 
 @pytest.mark.parametrize(
@@ -464,10 +496,13 @@ def test_summary(executable: Path, case_name: str, passed: int, failed: int) -> 
     # The counts are shown first.
     check_counts(output, passed, failed)
 
-    # The program is ended only after a failure, and without other messages.
+    # The program is ended only after a failure.
     assert exit_code == (1 if failed > 0 else 0)
     assert ("returned" in output) == (failed == 0)
-    assert error_output == ""
+
+    # The standard error is not used without a failure. STOP writes to it by itself.
+    if failed == 0:
+        assert error_output == ""
 
 
 def test_summary_returns_on_request(executable: Path) -> None:
@@ -483,14 +518,13 @@ def test_summary_returns_on_request(executable: Path) -> None:
     assert exit_code == 0
 
 
-def test_library_has_no_warnings(tmp_path: Path) -> None:
+@pytest.mark.parametrize("flags", WARNING_FLAGS[COMPILER], ids=" ".join)
+def test_library_has_no_warnings(tmp_path: Path, flags: list[str]) -> None:
     """
-    The library conforms to Fortran 2018 and compiles without warnings.
+    The library conforms to the standard and compiles without warnings.
     """
     # Compile only the library with all warnings.
-    completed = run_command(
-        [COMPILER, *WARNING_FLAGS[COMPILER], "-c", str(LIBRARY_SOURCE)], tmp_path
-    )
+    completed = run_command([COMPILER, *flags, "-c", str(LIBRARY_SOURCE)], tmp_path)
 
     # Any output is a warning or an error.
     assert completed.stdout + completed.stderr == ""
