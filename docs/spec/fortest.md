@@ -71,7 +71,7 @@ A directive is written as `!@name` in the consecutive comments immediately befor
   1. If there is a `skip` whose condition holds, the test must not be executed, regardless of the other directives.
   2. `PASS`, `FAIL`, or `ERROR` must be determined according to `error_stop`.
   3. If there is an `x_fail` whose condition holds, that result must be changed to `X_FAIL` or `X_PASS`.
-- **DIRECTIVE-10** The same directive may be written more than once only with different `compiler` conditions. If two or more of them can hold at the same time, including a pair with and without a condition, generation must fail with an error. There must be at most one `error_stop`.
+- **DIRECTIVE-10** The same directive must be written at most once for a test, regardless of its condition. Otherwise, generation must fail with an error. For a test that fails with both compilers, `x_fail` can be written without a condition, with a reason that covers both.
 
 ## Results (RESULT)
 
@@ -96,11 +96,11 @@ A timeout is not the result of a test. It is a failure of the whole run (COMMAND
 - **RESULT-6** `X_PASS` must make the whole run fail. This prevents a directive from being left behind after the defect is fixed.
 - **RESULT-7** The reasons of `X_FAIL` and `SKIP` must be shown.
 - **RESULT-8** An `error_stop` test must be `PASS` if it ends before its end and has no failed assertion. If it runs to its end, it must be `FAIL`. It may have no assertions.
-- **RESULT-9** If `error_stop` has `code` or `message`, the test must be `PASS` only if they also match.
+- **RESULT-9** If `error_stop` has `code` or `message`, the test must be `PASS` only if they also match. Text that the runtime library of the compiler adds to the standard error must not be compared with `message`. The string of `error stop` or `stop` itself must be compared.
 - **RESULT-10** An `error_stop` test must be `ERROR` in the following cases. The first three apply even if `code` or `message` is specified.
   - It ended with `stop` and exit code 0.
-  - The standard error has a line that starts with `Fortran runtime error:` or `forrtl: severe`.
-  - The standard error contains `Program received signal`.
+  - The standard error has a line that starts with `Fortran runtime error:`, `Operating system error:`, `Internal Error:`, `forrtl: severe`, or `forrtl: error`.
+  - The standard error contains `Program received signal` or `Error allocating `.
   - `code` is not specified, and the exit code represents termination by a signal.
 - **RESULT-11** A procedure may call `call skip_test("reason")` to make its result `SKIP`. The call must take effect when the procedure runs to its end, also in `error_stop` and `x_fail` tests. If an assertion has already failed, `FAIL` must take precedence. After the call, the procedure must `return` by itself. If the test ends before its end after the call, it must be judged as if `skip_test` had not been called.
 - **RESULT-12** `stop` with a nonzero exit code must be treated in the same way as `error stop`, because some compilers give both the same exit code and the same output. `code` and `message` must be compared in the same way.

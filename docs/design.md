@@ -112,10 +112,22 @@ The exit code alone does not distinguish `error stop` from a runtime error, but 
 |---|---|---|
 | `error stop`, also with a code or a string | `ERROR STOP ...` | Only the string or the code, or nothing |
 | Runtime error (confirmed with three kinds) | `Fortran runtime error: ...` | `forrtl: severe (number): ...` |
+| `allocate` without enough memory | `In file '...', around line ...: Error allocating ... bytes: ...` | `forrtl: severe (41): ...` |
+| `SIGABRT`, `SIGTERM` | `Program received signal SIGABRT: ...`, nothing | `forrtl: error (76): ...`, `forrtl: error (78): ...` |
+
+The runtime library of gfortran also contains the messages `Operating system error:` and `Internal Error:`. They have not been reproduced.
 
 ifx catches a segmentation fault by itself and ends with 174. It is distinguished from `error stop 174` by the presence of `forrtl: severe (174)`.
 
 The exit code is used to detect a signal only when `code` is not specified, because `error stop 139` ends with the same exit code as a segmentation fault. It is still necessary, because gfortran with `-fno-backtrace` prints no string for a segmentation fault.
+
+gfortran adds a backtrace even to an expected `error stop`. With `-g`, it contains the names of procedures and files, so a `message` such as the name of the tested procedure would match regardless of the reason. Before `message` is searched, the following must therefore be removed (RESULT-9). RESULT-10 is judged by the whole standard error.
+
+- Lines that start with `Error termination.`, `Could not print backtrace:`, or `Note: The following floating-point exceptions are signalling:`
+- Lines that start with `#` and a digit, and a line that starts with a tab and `at ` directly after such a line
+- `ERROR STOP ` and `STOP ` at the start of a line. The rest of the line is kept, because it is the string of the statement
+
+The text after `Error termination.` must not be cut off as a whole. gfortran may write text that a test has written to `error_unit` after the backtrace.
 
 This judgment depends on the output of the compiler. The strings must be gathered in one place in `fortest_runner`, and CI must check them with both gfortran and ifx.
 
@@ -124,7 +136,7 @@ Notes:
 - `stop 1` must be used to end after a failure. `quiet=` must not be used, because gfortran rejects it with `-std=f2008`, which users may choose for their whole project. `STOP 1` therefore appears on the standard error, and gfortran may add a note about floating-point exceptions.
 - `cmdstat` must be examined as well as `exitstat`. If the child was not started, it must be an internal error. However, gfortran also sets `cmdstat` if a child that was started ends with exit code 126 or 127. The child was therefore started if it has written a record, regardless of `cmdstat`. ifx does not set `exitstat` if the exit code is 127, so the variable must be 127 before the call. `cmdstat` and `cmdmsg` must always be passed to `execute_command_line`. Without them, the parent stops when the call fails.
 - Simultaneous runs must not use the same temporary files. Each run creates its own directory with `mkdir`, whose name contains the time, and changes the name until `mkdir` succeeds. `open` with `status="new"` is not sufficient, because with ifx 2026.3 two simultaneous runs may both create the same file.
-- To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell, and so does the quotation of the names of the files. Windows is recognized by the environment variable `OS`.
+- To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell, and so does the quotation of the names of the files. Windows is recognized by the environment variable `OS`. The commands for Windows are not tested in CI. They have only been tried by hand with a small program and gfortran 12.2.
 - The command for the POSIX shell must end with `; exit $?`. A shell may replace itself with the last command, as bash does for commands without redirection. If a signal then ended the child, gfortran would return the raw status, such as 9, instead of 137, and the signal would not be detected.
 - If a test changes the current directory, a relative path of the record file becomes invalid, and the run ends with an internal error. An absolute path for `--work-directory` avoids this.
 - `error stop` with a code that is not a constant is not allowed in Fortran 2008. The exit codes must therefore be constants.

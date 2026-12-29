@@ -24,6 +24,8 @@ The following cases must be tested with real executables.
 | All tests terminate abnormally | All are `ERROR` | RESULT-5, RUN-2 |
 | An `error_stop` test stops with the expected code | `PASS` | RESULT-9 |
 | An `error_stop` test stops with a different code | `FAIL` | RESULT-9 |
+| An `error_stop` test ends with a runtime error, including `allocate` without enough memory, or a signal | `ERROR`, also if `code` matches | RESULT-10 |
+| `message` is contained only in the text of the runtime library, such as the name of a procedure in a backtrace | `FAIL` | RESULT-9 |
 | An `error_stop` test stops after a failed assertion | `FAIL` | RESULT-8 |
 | An `error_stop` test runs to its end | `FAIL` | RESULT-8 |
 | An `error_stop` test contains an infinite loop | The whole run fails after the timeout | COMMAND-6 |
