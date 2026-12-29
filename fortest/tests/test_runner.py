@@ -272,7 +272,7 @@ CASES: list[Case] = [
     Case("skip_call_after_pass", [PASSING, 'call skip_test("reason of call")'], "SKIP", 1, message="reason of call"),
     Case("skip_call_after_failure", [FAILING, 'call skip_test("reason of call")'], "FAIL", 1, 1),
     Case("skip_call_before_failure", ['call skip_test("reason of call")', FAILING], "FAIL", 1, 1),
-    Case("skip_call_then_error_stop", ['call skip_test("reason of call")', "error stop 3"], "ERROR", code=3),
+    Case("skip_call_then_early_stop", ['call skip_test("reason of call")', "error stop 3"], "ERROR", code=3),
     Case("skip_call_then_plain_stop", ['call skip_test("reason of call")', "stop"], "ERROR", code=0),
     Case("skip_call_in_stop_test", ['call skip_test("reason of call")'], "SKIP", 0, options=ERROR_STOP,
          message="reason of call"),
