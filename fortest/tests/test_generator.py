@@ -145,7 +145,7 @@ def run_command(directory: Path, *arguments: str) -> tuple[int, str]:
     completed = subprocess.run(
         [sys.executable, "-m", "fortest_cli.main", *arguments],
         cwd=directory, env={**os.environ, "PYTHONPATH": str(PYTHON_ROOT)},
-        capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS,
+        capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=COMMAND_TIMEOUT_SECONDS,
     )
     return completed.returncode, completed.stdout + completed.stderr
 

@@ -6,7 +6,9 @@ Module providing the discovery of test procedures and their directives.
 # interfaces, and types are counted, and the others are ignored. No test may disappear
 # silently, so everything that could hide a test is an error or a warning.
 
+import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +19,9 @@ _TARGET_FILE: re.Pattern[str] = re.compile(r"(module_)?test_.*\.f90", re.DOTALL)
 _SIMILAR_FILE: re.Pattern[str] = re.compile(
     r"(module_)?test_.*\.(f90|f95|f03|f08|f18|f|for|ftn)", re.DOTALL | re.IGNORECASE
 )
+
+# Start of the names that the generated program defines.
+_RESERVED_PREFIX: str = "fortest_"
 
 # Largest exit code that can be written as a default integer.
 _MAX_CODE: int = 2**31 - 1
@@ -79,8 +84,8 @@ _UNKNOWN_END: re.Pattern[str] = _pattern(r"end\s+\w.*")
 _INCLUDE: re.Pattern[str] = _pattern(r"include\s*['\"].*")
 _ACCESS: re.Pattern[str] = _pattern(r"(?P<access>public|private)(?:(?:\s*::\s*|\s+)(?P<names>.+))?")
 
-# Line that is code only with OpenMP.
-_OPENMP_LINE: re.Pattern[str] = re.compile(r"\$\s")
+# Start of a line that is code only with OpenMP. A continued line may have "&" instead of the blank.
+_OPENMP_START: re.Pattern[str] = re.compile(r"^([ \t]*)!\$(?=[ \t&])", re.MULTILINE)
 
 # Directives. The names and the arguments are case-sensitive.
 _DIRECTIVE_NAMES: tuple[str, ...] = ("skip", "x_fail", "error_stop")
@@ -213,6 +218,10 @@ class _Scope:
         "public" or "private" for the names with a statement of their own
     tests : list[DiscoveredTest]
         Tests of the module
+    declared : list[tuple[int, str]]
+        Line and name of each test whose body must stand elsewhere
+    bodies : set[str]
+        Names in lowercase of the procedures directly inside the scope
     """
     kind: str
     name: str
@@ -221,6 +230,8 @@ class _Scope:
     is_private: bool = False
     access: dict[str, str] = field(default_factory=dict)
     tests: list[DiscoveredTest] = field(default_factory=list)
+    declared: list[tuple[int, str]] = field(default_factory=list)
+    bodies: set[str] = field(default_factory=set)
 
     @property
     def is_procedure(self) -> bool:
@@ -257,13 +268,15 @@ class _FileExaminer:
         """
         # After an error in the structure, the rest of the file has no reliable meaning.
         try:
-            statements, comments = read_source(decode_source(self.path.read_bytes()))
+            text: str = decode_source(self.path.read_bytes())
+            statements, comments = read_source(text)
             self._read_comments(comments)
             for statement in statements:
                 self._examine_statement(statement)
             if self.scopes:
                 raise SourceError(self.scopes[-1].line, f"the {self.scopes[-1].kind} has no end")
             self._report_unused_directives()
+            self._examine_openmp(text, statements)
         except OSError as error:
             self.errors.append(Problem(self.path, None, f"the file cannot be read: {error.strerror}"))
         except SourceError as error:
@@ -305,8 +318,35 @@ class _FileExaminer:
             elif other_form:
                 name: str = other_form.group(1).lower()
                 self._add_error(comment.line, f"a directive must be written as !@{name}")
-            elif _OPENMP_LINE.match(comment.text) and _POSSIBLE_TEST.search(comment.text):
-                self._add_warning(comment.line, "a test in a line for OpenMP is not run")
+
+
+    def _examine_openmp(self, text: str, statements: list[Statement]) -> None:
+        """
+        Add a warning for each test that exists only with OpenMP.
+
+        Parameters
+        ----------
+        text : str
+            Source of the file
+        statements : list[Statement]
+            Statements without OpenMP
+        """
+        # Read the source as a compiler with OpenMP does.
+        openmp_text, count = _OPENMP_START.subn(r"\1  ", text)
+        if count == 0:
+            return
+        try:
+            openmp_statements, _ = read_source(openmp_text)
+        except SourceError as error:
+            self._add_warning(error.line, f"tests in lines for OpenMP (!$) are not found: {error.message}")
+            return
+
+        # Only the additional statements matter.
+        additional = Counter((statement.line, statement.text) for statement in openmp_statements)
+        additional -= Counter((statement.line, statement.text) for statement in statements)
+        for line, statement_text in additional:
+            if _POSSIBLE_TEST.search(statement_text) and not _END.fullmatch(statement_text):
+                self._add_warning(line, f"'{statement_text}' is not run, because it depends on lines for OpenMP (!$)")
 
 
     def _report_unused_directives(self) -> None:
@@ -377,6 +417,7 @@ class _FileExaminer:
         # The body of a procedure whose interface stands elsewhere.
         elif scope.has_contains and (procedure := _MODULE_PROCEDURE.fullmatch(text)):
             self._warn_about_test(line, procedure["name"], "is a module procedure body")
+            scope.bodies.add(procedure["name"].lower())
             self.scopes.append(_Scope("procedure", procedure["name"].lower(), line))
         elif scope.is_procedure and (entry := _ENTRY.fullmatch(text)):
             if not self._is_internal(self.scopes[:-1]):
@@ -402,12 +443,12 @@ class _FileExaminer:
         return any(parent.is_procedure for parent in parents)
 
 
-    def _warn_about_test(self, line: int, name: str, reason: str) -> None:
+    def _warn_about_test(self, line: int, name: str, reason: str, subject: str = "it") -> None:
         """
         Add a warning if a procedure that is not run has the name of a test.
         """
         if name.lower().startswith("test_"):
-            self._add_warning(line, f"{name} is not run, because it {reason}")
+            self._add_warning(line, f"{name} is not run, because {subject} {reason}")
 
 
     def _open_unit(self, statement: Statement, text: str) -> None:
@@ -471,7 +512,10 @@ class _FileExaminer:
         if parent is not None and parent.kind != "interface" and not parent.has_contains:
             raise SourceError(line, f"unexpected procedure. The {parent.kind} in line {parent.line} has no end yet")
         if any(scope.kind == "interface" for scope in parents) or self._is_internal(parents):
+            self._store_declaration(line, procedure, kind, parents)
             return
+        if parent is not None:
+            parent.bodies.add(name.lower())
 
         # Find the reason if the main program cannot call it.
         if not name.lower().startswith("test_"):
@@ -493,6 +537,32 @@ class _FileExaminer:
             )
             self._read_directives(test, statement)
             parent.tests.append(test)
+
+
+    @staticmethod
+    def _store_declaration(line: int, procedure: re.Match[str], kind: str, parents: list[_Scope]) -> None:
+        """
+        Store the declaration of a test whose body may stand in a submodule.
+
+        Parameters
+        ----------
+        line : int
+            Number of the line
+        procedure : re.Match[str]
+            Statement that starts the declaration
+        kind : str
+            "subroutine" or "function"
+        parents : list[_Scope]
+            Scopes around the declaration
+        """
+        is_test: bool = (
+            kind == "subroutine"
+            and procedure["name"].lower().startswith("test_")
+            and "module" in procedure["prefix"].lower().split()
+            and not (procedure["arguments"] or "()")[1:-1].strip()
+        )
+        if is_test and len(parents) == 2 and parents[1].kind == "interface":
+            parents[0].declared.append((line, procedure["name"]))
 
 
     def _close_scope(self, statement: Statement, end: re.Match[str]) -> None:
@@ -520,6 +590,19 @@ class _FileExaminer:
                 statement.line, f"'{statement.text}' does not end the {scope.kind} in line {scope.line}"
             )
         self.scopes.pop()
+
+        # A body in another file may not be examined at all.
+        for line, test_name in scope.declared:
+            if test_name.lower() not in scope.bodies:
+                self._warn_about_test(line, test_name, f"body is not in this {scope.kind}", "its")
+
+        # The compiler would show an error that does not explain the reason.
+        if scope.tests and scope.name.startswith(_RESERVED_PREFIX):
+            self._add_error(
+                scope.line,
+                f"the name of the module {scope.tests[0].module} starts with {_RESERVED_PREFIX},"
+                " which is reserved for the generated program. Rename the module",
+            )
 
         # The accessibility is known only after the whole module has been read.
         for test in scope.tests:
@@ -638,7 +721,46 @@ class _FileExaminer:
             test.x_fail, test.x_fail_compiler = value, compiler
 
 
-def discover_tests(directory: Path) -> Discovery:
+def _examine_subdirectories(directory: Path, build_directory: Path | None, discovery: Discovery) -> None:
+    """
+    Add a warning for each test file below the directory.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory whose subdirectories are searched
+    build_directory : Path | None
+        Directory to omit
+    discovery : Discovery
+        Result to complete
+    """
+    def report(error: OSError) -> None:
+        """
+        Add a warning for a directory that cannot be read.
+        """
+        discovery.warnings.append(
+            Problem(Path(error.filename), None, f"the subdirectory cannot be read: {error.strerror}")
+        )
+
+    # os.walk does not follow symbolic links. The names are sorted to give a fixed order.
+    omitted: Path | None = build_directory.resolve() if build_directory is not None else None
+    for parent, directories, names in os.walk(directory, onerror=report):
+        path = Path(parent)
+        directories[:] = sorted(
+            name for name in directories if not name.startswith(".") and (path / name).resolve() != omitted
+        )
+        if path == directory:
+            continue
+        for name in sorted(names):
+            if _TARGET_FILE.fullmatch(name):
+                discovery.warnings.append(Problem(
+                    path / name, None,
+                    "the tests are not run, because the file is in a subdirectory."
+                    " Move it, or specify its directory",
+                ))
+
+
+def discover_tests(directory: Path, build_directory: Path | None = None) -> Discovery:
     """
     Find the tests in all test files directly inside a directory.
 
@@ -646,6 +768,8 @@ def discover_tests(directory: Path) -> Discovery:
     ----------
     directory : Path
         Directory to search
+    build_directory : Path | None
+        Directory of the build system, in which test files cause no warning
 
     Returns
     -------
@@ -669,6 +793,8 @@ def discover_tests(directory: Path) -> Discovery:
                 directory / name, None,
                 "the file is not examined, because its name does not have the form test_*.f90 or module_test_*.f90",
             ))
+
+    _examine_subdirectories(directory, build_directory, discovery)
 
     # Success without tests would hide a wrong directory.
     if not discovery.tests and not discovery.errors:
