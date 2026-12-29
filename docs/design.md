@@ -124,7 +124,7 @@ The exit code is used to detect a signal only when `code` is not specified, beca
 gfortran adds a backtrace even to an expected `error stop`. With `-g`, it contains the names of procedures and files, so a `message` such as the name of the tested procedure would match regardless of the reason. Before `message` is searched, the following must therefore be removed (RESULT-9). RESULT-10 is judged by the whole standard error.
 
 - Lines that start with `Error termination.`, `Could not print backtrace:`, or `Note: The following floating-point exceptions are signalling:`
-- Lines that start with `#` and a digit, and a line that starts with a tab and `at ` directly after such a line
+- Lines that start with `#` and a digit, and a line of the form `<tab>at file:number` directly after such a line
 - `ERROR STOP ` and `STOP ` at the start of a line. The rest of the line is kept, because it is the string of the statement
 
 The text after `Error termination.` must not be cut off as a whole. gfortran may write text that a test has written to `error_unit` after the backtrace.

@@ -39,12 +39,17 @@ module fortest_runner
 
     ! The following values depend on the compilers and the operating systems.
 
-    !> Start of a line with which gfortran reports a runtime error.
-    character(len=*), parameter :: runtime_error_gfortran = "Fortran runtime error:"
-    !> Start of a line with which ifx reports a runtime error or a signal.
-    character(len=*), parameter :: runtime_error_ifx = "forrtl: severe"
-    !> Text with which gfortran reports a signal.
-    character(len=*), parameter :: signal_text = "Program received signal"
+    !> Starts of lines with which gfortran (the first three) and ifx report a runtime error or a signal.
+    character(len=*), parameter :: error_line_starts(5) = [character(len=23) :: "Fortran runtime error:", &
+        "Operating system error:", "Internal Error:", "forrtl: severe", "forrtl: error"]
+    !> Texts inside a line with which gfortran reports a signal, and an allocation without enough memory.
+    character(len=*), parameter :: error_texts(2) = [character(len=24) :: "Program received signal", &
+        "Error allocating"]
+    !> Starts of lines that gfortran adds when a program stops.
+    character(len=*), parameter :: added_line_starts(3) = [character(len=62) :: "Error termination.", &
+        "Could not print backtrace:", "Note: The following floating-point exceptions are signalling:"]
+    !> Texts that gfortran writes before the string of the statement.
+    character(len=*), parameter :: stop_prefixes(2) = [character(len=11) :: "ERROR STOP", "STOP"]
     !> The shell adds the number of the signal, which is at most 64, to this exit code.
     integer, parameter :: signal_base = 128
     !> Largest number of a signal.
@@ -940,18 +945,20 @@ contains
         integer(int64), intent(inout) :: position
         !> Line without its line break.
         character(len=:), allocatable, intent(out) :: line
-        integer(int64) :: length
+        integer(int64) :: first
+        integer(int64) :: last
 
         ! The last line may have no line break.
-        length = index(text(position:), achar(10), kind=int64) - 1
-        if (length < 0) length = len(text, int64) - position + 1
-        line = text(position:position + length - 1)
-        position = position + length + 1
+        first = position
+        last = first + index(text(first:), achar(10), kind=int64) - 2
+        if (last < first - 1) last = len(text, int64)
+        position = last + 2
 
         ! Windows adds a carriage return.
-        if (len(line) > 0) then
-            if (line(len(line):) == achar(13)) line = line(:len(line) - 1)
+        if (last >= first) then
+            if (text(last:last) == achar(13)) last = last - 1
         end if
+        line = text(first:last)
     end subroutine
 
 
@@ -1158,7 +1165,7 @@ contains
             end if
         end if
         if (allocated(test%error_stop_message)) then
-            if (index(outcome%error_output, test%error_stop_message) == 0) then
+            if (index(remove_library_text(outcome%error_output), test%error_stop_message) == 0) then
                 call set_result(outcome, result_fail, "The standard error does not contain '" &
                     // test%error_stop_message // "'")
                 return
@@ -1174,13 +1181,90 @@ contains
         character(len=*), intent(in) :: error_output
         !> Whether a text of a runtime library was found.
         logical :: is_true
-        character(len=:), allocatable :: text
+        integer :: number
 
-        ! With a line break in front, the first line is the same as the others.
-        text = achar(10) // error_output
-        is_true = index(text, achar(10) // runtime_error_gfortran) > 0 &
-            .or. index(text, achar(10) // runtime_error_ifx) > 0 &
-            .or. index(text, signal_text) > 0
+        ! These texts stand at the start of the first line or of another one.
+        is_true = .false.
+        do number = 1, size(error_line_starts)
+            if (index(error_output, trim(error_line_starts(number))) == 1) is_true = .true.
+            if (index(error_output, achar(10) // trim(error_line_starts(number))) > 0) is_true = .true.
+        end do
+
+        ! These texts are followed by a blank and the name of the signal or the size.
+        do number = 1, size(error_texts)
+            if (index(error_output, trim(error_texts(number)) // " ") > 0) is_true = .true.
+        end do
+    end function
+
+
+    !> Remove the text that the runtime library adds when a program stops.
+    !>
+    !> The string of error stop and everything that the test has written are kept.
+    function remove_library_text(error_output) result(text)
+        !> Standard error of a test.
+        character(len=*), intent(in) :: error_output
+        !> Remaining lines, followed by null characters.
+        character(len=:), allocatable :: text
+        character(len=:), allocatable :: line
+        integer :: first
+        integer :: number
+        integer(int64) :: length
+        integer(int64) :: position
+        logical :: is_added
+        logical :: is_after_frame
+        logical :: is_frame
+
+        ! Fill a text of sufficient size in place. ifx creates the results of expressions with
+        ! strings on the stack, which is too small for a large output. The last line may get a
+        ! line break, so the text is longer by at most one character.
+        allocate (character(len=len(error_output, int64) + 1) :: text)
+        length = 0
+
+        ! Examine every line, because the text of the test may follow the backtrace.
+        is_frame = .false.
+        position = 1
+        do while (position <= len(error_output, int64))
+            call take_line(error_output, position, line)
+
+            ! A frame of the backtrace is "#" with its number, and may have a second line with the file.
+            is_after_frame = is_frame
+            is_frame = .false.
+            if (len(line) >= 2) is_frame = line(1:1) == "#" .and. scan(line(2:2), "0123456789") == 1
+            is_added = is_frame .or. (is_after_frame .and. is_source_position(line))
+            do number = 1, size(added_line_starts)
+                if (index(line, trim(added_line_starts(number))) == 1) is_added = .true.
+            end do
+            if (is_added) cycle
+
+            ! Keep the string of the statement, which follows on the same line.
+            first = 1
+            do number = 1, size(stop_prefixes)
+                if (index(line, trim(stop_prefixes(number)) // " ") == 1) first = len_trim(stop_prefixes(number)) + 2
+            end do
+            text(length + 1:length + len(line) - first + 1) = line(first:)
+            length = length + len(line) - first + 2
+            text(length:length) = achar(10)
+        end do
+
+        ! Nothing that a user expects contains a null character.
+        do position = length + 1, len(text, int64)
+            text(position:position) = achar(0)
+        end do
+    end function
+
+
+    !> Whether a line has the form with which gfortran shows the source of a frame.
+    pure function is_source_position(line) result(is_true)
+        !> Line of the standard error.
+        character(len=*), intent(in) :: line
+        !> Whether it is a tab, "at ", a file, a colon, and a line number.
+        logical :: is_true
+        integer :: colon
+
+        ! The name of the file may contain a colon, too.
+        colon = index(line, ":", back=.true.)
+        is_true = index(line, achar(9) // "at ") == 1 .and. colon > 0 .and. colon < len(line) &
+            .and. verify(line(colon + 1:), "0123456789") == 0
     end function
 
 

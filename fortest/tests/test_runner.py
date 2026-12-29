@@ -183,6 +183,13 @@ CASES: list[Case] = [
             ('"first" // new_line("a") // "second"', "second"),
         ])
     ],
+    # The standard error is larger than the usual stack, in many lines and in one line.
+    Case("large_error_output", ["do unit = 1, 100000", 'write (error_unit, "(A)") repeat("x", 100)', "end do",
+                                'error stop "the end"'], "PASS", code="any",
+         options=f'{ERROR_STOP}, error_stop_message="the end"'),
+    Case("long_error_line", ["do unit = 1, 100000", 'write (error_unit, "(A)", advance="no") repeat("x", 100)',
+                             "end do", 'write (error_unit, "(A)") "the end"', "error stop 3"], "PASS", code=3,
+         options=f'{ERROR_STOP}, error_stop_message="the end"'),
     # The shell uses 126 and 127 for programs that were not started.
     Case("code_126", ["error stop 126"], "PASS", code=126, options=f"{ERROR_STOP}, error_stop_code=126"),
     Case("code_127", ["error stop 127"], "PASS", code=127, options=f"{ERROR_STOP}, error_stop_code=127"),
