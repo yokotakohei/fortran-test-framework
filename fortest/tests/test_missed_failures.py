@@ -91,6 +91,7 @@ def run_command(command: list[str], directory: Path) -> tuple[int, str]:
     # Use the packages of this checkout even if another version is installed.
     environment: dict[str, str] = {**os.environ, "PYTHONPATH": str(PYTHON_ROOT)}
 
+    # Merge the outputs, so that messages keep their order.
     completed = subprocess.run(
         command,
         cwd=directory,
@@ -100,6 +101,8 @@ def run_command(command: list[str], directory: Path) -> tuple[int, str]:
         text=True,
         timeout=COMMAND_TIMEOUT_SECONDS,
     )
+
+    # Remove the colors, so that the output can be searched as plain text.
     return completed.returncode, re.sub(r"\x1b\[[0-9;]*m", "", completed.stdout)
 
 
@@ -189,7 +192,7 @@ def count_assertions(directory: Path, declarations: str, statements: str) -> Ass
         "end program main\n"
     )
 
-    # Build and run it.
+    # Build it with the sources of the library.
     executable: Path = directory / "main.exe"
     sources: list[str] = [str(source) for source in ASSERTION_SOURCES]
     exit_code, output = run_command(
@@ -197,6 +200,8 @@ def count_assertions(directory: Path, declarations: str, statements: str) -> Ass
     )
     if exit_code != 0:
         raise RuntimeError(f"The program was not built:\n{output}")
+
+    # Run it. The library always ends with exit code 0, so only the output is used.
     _, output = run_command([str(executable)], directory)
     print(output)
 
@@ -224,11 +229,14 @@ def test_passing_test_succeeds(tmp_path: Path) -> None:
     """
     A test whose only assertion passes is a success.
     """
+    # Run a test with one passing assertion.
     exit_code = run_fortest(tmp_path, """
     subroutine test_passing()
         call assert_equal(1, 1, "passes")
     end subroutine
 """)
+
+    # The run must succeed.
     assert exit_code == 0
 
 
@@ -236,11 +244,14 @@ def test_failing_test_fails(tmp_path: Path) -> None:
     """
     A test whose only assertion fails is a failure.
     """
+    # Run a test with one failing assertion.
     exit_code = run_fortest(tmp_path, """
     subroutine test_failing()
         call assert_equal(1, 2, "fails")
     end subroutine
 """)
+
+    # The run must fail.
     assert exit_code == 1
 
 
@@ -248,12 +259,15 @@ def test_expected_error_stop_succeeds(tmp_path: Path) -> None:
     """
     An error_stop test that stops with the expected code is a success.
     """
+    # Run a test that stops with the expected code.
     exit_code = run_fortest(tmp_path, """
     !@error_stop code=3
     subroutine test_error_stop_expected()
         error stop 3
     end subroutine
 """)
+
+    # The expected error stop must be a success.
     assert exit_code == 0
 
 
@@ -261,11 +275,14 @@ def test_missing_error_stop_fails(tmp_path: Path) -> None:
     """
     An error_stop test that runs to the end is a failure.
     """
+    # Run a test that never stops, although it is expected to.
     exit_code = run_fortest(tmp_path, """
     !@error_stop code=3
     subroutine test_error_stop_missing()
     end subroutine
 """)
+
+    # The missing error stop must be a failure.
     assert exit_code == 1
 
 
@@ -273,11 +290,14 @@ def test_different_arrays_are_counted_as_failure(tmp_path: Path) -> None:
     """
     The library counts an ordinary mismatch of arrays as a failure.
     """
+    # Compare arrays that differ in the first element.
     counts = count_assertions(
         tmp_path,
         declarations="",
         statements='    call assert_array_equal([4.0, 1.0], [5.0, 1.0], "different")',
     )
+
+    # The mismatch must be counted once.
     assert counts == AssertionCounts(total=1, failed=1)
 
 
@@ -289,12 +309,15 @@ def test_a1_failure_after_passing_assertion(tmp_path: Path) -> None:
     """
     RESULT-1 A failed assertion after a passing one fails the test.
     """
+    # Run a test in which only the second assertion fails.
     exit_code = run_fortest(tmp_path, """
     subroutine test_second_assertion_fails()
         call assert_equal(1, 1, "passes")
         call assert_equal(1, 2, "fails")
     end subroutine
 """)
+
+    # The second assertion must not be ignored.
     assert exit_code == 1
 
 
@@ -303,12 +326,15 @@ def test_a2_error_stop_after_passing_assertion(tmp_path: Path) -> None:
     """
     RESULT-4 An error stop after a passing assertion fails the test.
     """
+    # Run a test that terminates abnormally after a passing assertion.
     exit_code = run_fortest(tmp_path, """
     subroutine test_stops_after_assertion()
         call assert_equal(1, 1, "passes")
         error stop 3
     end subroutine
 """)
+
+    # The passing assertion must not hide the abnormal termination.
     assert exit_code == 1
 
 
@@ -319,16 +345,23 @@ def test_a3_stop_before_failing_assertion(tmp_path: Path) -> None:
 
     The passing assertion separates this defect from A7 (no assertion).
     """
+    # Run a test that stops normally before its end.
     exit_code = run_fortest(tmp_path, """
     subroutine test_stops_before_assertion()
         logical :: is_stopping
 
         call assert_equal(1, 1, "passes")
+
+        ! Stop through a variable, so that the compiler does not see unreachable code.
         is_stopping = .true.
         if (is_stopping) stop
+
+        ! This assertion is never reached.
         call assert_equal(1, 2, "fails")
     end subroutine
 """)
+
+    # The unreached end must be a failure, even though the exit code of the test is 0.
     assert exit_code == 1
 
 
@@ -342,15 +375,21 @@ def test_a4_runtime_error_in_error_stop_test(tmp_path: Path, directive: str) -> 
     """
     RESULT-10 A runtime error is not an error stop, with or without a code.
     """
+    # Run a test that fails to open a file before it reaches the error stop.
     exit_code = run_fortest(tmp_path, f"""
     {directive}
     subroutine test_error_stop_missing_file()
         integer :: unit
 
+        ! The file does not exist, so the test ends here with a runtime error.
         open(newunit=unit, file="missing_file.txt", status="old")
+
+        ! The expected error stop is never reached.
         error stop 3
     end subroutine
 """)
+
+    # The runtime error must not be accepted as the error stop.
     assert exit_code == 1
 
 
@@ -359,6 +398,7 @@ def test_a4_failed_assertion_in_error_stop_test(tmp_path: Path) -> None:
     """
     RESULT-8 A failed assertion before the expected error stop fails the test.
     """
+    # Run a test in which an assertion fails before the expected error stop.
     exit_code = run_fortest(tmp_path, """
     !@error_stop code=3
     subroutine test_error_stop_failed_assertion()
@@ -366,6 +406,8 @@ def test_a4_failed_assertion_in_error_stop_test(tmp_path: Path) -> None:
         error stop 3
     end subroutine
 """)
+
+    # The error stop must not hide the failed assertion.
     assert exit_code == 1
 
 
@@ -376,17 +418,23 @@ def test_a4_infinite_loop_in_error_stop_test(tmp_path: Path) -> None:
 
     This test takes 30 seconds, the fixed time limit of the current version.
     """
+    # Run a test that never reaches the error stop.
     exit_code = run_fortest(tmp_path, """
     !@error_stop code=3
     subroutine test_error_stop_infinite_loop()
         logical, volatile :: is_running
 
+        ! The variable is volatile, so that the loop is not optimized away.
         is_running = .true.
         do while (is_running)
         end do
+
+        ! The expected error stop is never reached.
         error stop 3
     end subroutine
 """)
+
+    # The timeout must not be accepted as the error stop.
     assert exit_code == 1
 
 
@@ -395,10 +443,13 @@ def test_a7_no_assertion(tmp_path: Path) -> None:
     """
     RESULT-3 A test that executes no assertion is a failure.
     """
+    # Run a test that does nothing.
     exit_code = run_fortest(tmp_path, """
     subroutine test_without_assertion()
     end subroutine
 """)
+
+    # A test that checks nothing must not be a success.
     assert exit_code == 1
 
 
@@ -412,6 +463,7 @@ def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
     """
     ASSERT-6 An array that contains NaN is not equal to the expected array.
     """
+    # Compare arrays whose first elements are NaN and 5.
     counts = count_assertions(
         tmp_path,
         declarations=(
@@ -419,6 +471,7 @@ def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
             f"    {value_type}({kind}) :: expected(2)\n"
         ),
         statements=(
+            "    ! Only the first elements differ.\n"
             "    actual = 1\n"
             f"    actual(1) = ieee_value(1.0_{kind}, ieee_quiet_nan)\n"
             "    expected = 1\n"
@@ -426,6 +479,8 @@ def test_a5_nan_in_array(tmp_path: Path, value_type: str, kind: str) -> None:
             '    call assert_array_equal(actual, expected, "NaN")\n'
         ),
     )
+
+    # NaN must be counted as a mismatch.
     assert counts == AssertionCounts(total=1, failed=1)
 
 
@@ -434,9 +489,12 @@ def test_a6_trailing_blanks(tmp_path: Path) -> None:
     """
     ASSERT-9 Strings that differ only in trailing blanks are not equal.
     """
+    # Compare strings of different lengths that differ only in blanks.
     counts = count_assertions(
         tmp_path,
         declarations="",
         statements='    call assert_equal("a", "a  ", "trailing blanks")',
     )
+
+    # The difference in length must be counted as a mismatch.
     assert counts == AssertionCounts(total=1, failed=1)

@@ -218,6 +218,7 @@ end module test_sample
     output_dir = tmp_path / "build"
     output_dir.mkdir()
 
+    # Compile and run both procedures
     results = executor._compile_and_run_normal_tests(
         test_file,
         "test_sample",
@@ -230,6 +231,8 @@ end module test_sample
         "test_one should pass",
         "test_two should pass",
     ]
+
+    # Both assertions pass
     assert all(result.passed for result in results)
 
 

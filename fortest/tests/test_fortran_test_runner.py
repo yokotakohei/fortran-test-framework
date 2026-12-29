@@ -197,12 +197,14 @@ end module sample
     test_file.parent.mkdir()
     test_file.touch()
     
+    # Compile the module as a dependency of the test file
     objects, error = runner._compile_module_dependencies(
         [module_file],
         test_file,
         output_dir,
     )
 
+    # The compilation succeeds and creates one object file
     assert error is None
     assert len(objects) == 1
     assert objects[0].suffix == ".o"
@@ -232,12 +234,14 @@ end module math_ops
     output_dir = tmp_path / "build"
     output_dir.mkdir()
     
+    # Compile the module alone
     obj_file = runner._compile_single_module(
         module_file,
         [],  # No build directories
         output_dir,
     )
 
+    # The object file is created in the output directory
     assert obj_file is not None
     assert obj_file.exists()
     assert obj_file.suffix == ".o"
@@ -275,6 +279,7 @@ end program test_main
     output_dir.mkdir()
     executable = output_dir / "test_exe"
     
+    # Compile the test module together with the main program
     error = runner._compile_test_executable(
         test_file,
         program_file,
@@ -283,6 +288,7 @@ end program test_main
         output_dir,
     )
 
+    # The compilation succeeds and creates the executable
     assert error is None
     assert executable.exists()
 
