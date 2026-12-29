@@ -48,12 +48,15 @@ end module
 - **DISCOVER-2** A `subroutine` that is directly inside a module, has a name starting with `test_`, and has no arguments is a test. Fortran names are case-insensitive.
 - **DISCOVER-3** The module name must be taken from the `module` statement in the source. It may differ from the file name. One file may contain several modules.
 - **DISCOVER-4** Internal procedures, declarations inside an `interface`, and anything inside comments or strings must not be treated as tests.
-- **DISCOVER-5** A `test_*` procedure with arguments must not be treated as a test, and must cause a warning. The warning must include the file name and the line number.
-- **DISCOVER-6** If a target file contains a main program, generation must fail with an error that shows the file name. The error must advise the user to rewrite the program as a module procedure, or to rename the file so that it is not a target. A file that has the word `program` only in comments or strings must not be regarded as containing a main program.
+- **DISCOVER-5** A `test_*` procedure that cannot be called as a test must not be treated as a test, and must cause a warning. These are procedures with arguments, functions, `entry` statements, `module procedure` bodies, and procedures inside a `submodule` or outside a module. The procedures of DISCOVER-4 need no warning. The warning must include the file name and the line number.
+- **DISCOVER-6** If a target file contains a main program, with or without a `program` statement, generation must fail with an error that shows the file name. The error must advise the user to rewrite the program as a module procedure, or to rename the file so that it is not a target. A file that has the word `program` only in comments or strings must not be regarded as containing a main program.
 - **DISCOVER-7** Declarations written with continuation lines (`&`) must be read correctly.
-- **DISCOVER-8** Tests must be ordered by file name, and within a file by their order in the source. The order must not depend on the environment.
+- **DISCOVER-8** Tests must be ordered by file name, and within a file by their order in the source. File names are compared by the code points of their characters. The order must not depend on the environment.
 - **DISCOVER-9** Finding no test must be an error.
 - **DISCOVER-10** If a target procedure is `private` and cannot be called from the main program, generation must fail with an error that shows the file name and the line number. This must be determined from the `private` statement, `private :: name`, `public :: name`, and the `public` statement. The README must recommend not writing `private` in test modules.
+- **DISCOVER-11** A target file without tests must cause a warning. A file directly inside the directory must also cause a warning if its name differs from that of a target file only in the case of the letters, or has another extension of Fortran (`.f95`, `.f03`, `.f08`, `.f18`, `.f`, `.for`, or `.ftn`).
+- **DISCOVER-12** If a target file cannot be read reliably, generation must fail with an error that shows the file name and the line number. This includes a line of the preprocessor (`#`), because the tests may depend on it, and a program unit whose end is not found.
+- **DISCOVER-13** An `include` line outside a procedure must cause a warning, because the included file is not examined.
 
 ## Directive comments (DIRECTIVE)
 
@@ -61,9 +64,9 @@ A directive is written as `!@name` in the consecutive comments immediately befor
 
 - **DIRECTIVE-1** `!@x_fail reason`: a test that is known to fail.
 - **DIRECTIVE-2** `!@skip reason`: a test that must not be executed.
-- **DIRECTIVE-3** `!@error_stop`: a test that is expected to end with `error stop`. `code=integer` may specify the exit code, and `message="string"` may specify a string contained in the standard error.
+- **DIRECTIVE-3** `!@error_stop`: a test that is expected to end with `error stop`. `code=integer` may specify the exit code, and `message="string"` may specify a string contained in the standard error. They are separated by blanks, and their order is free. A quotation mark inside the string is written twice. The string must not be empty. Anything else after `!@error_stop` must make generation fail with an error.
 - **DIRECTIVE-4** `x_fail` and `skip` must have a reason. Without one, generation must fail with an error.
-- **DIRECTIVE-5** `x_fail` and `skip` may have the condition `compiler=gfortran` or `compiler=ifx`. The condition and the reason are separated by `: `. If the condition does not hold, the test must be treated as if it had no directive. The condition must be evaluated at run time, and the generated file must be the same for all compilers.
+- **DIRECTIVE-5** `x_fail` and `skip` may have the condition `compiler=gfortran` or `compiler=ifx`. The condition and the reason are separated by `: `. If the condition does not hold, the test must be treated as if it had no directive. The condition must be evaluated at run time, and the generated file must be the same for all compilers. A text that starts with `compiler=` but does not have this form must make generation fail with an error.
 - **DIRECTIVE-6** An unknown directive, including a misspelled one, must make generation fail with an error. It must not be silently ignored.
 - **DIRECTIVE-7** The first line of the `!>` comment must be shown in the results as the description of the test. Without such a comment, only the procedure name must be shown.
 - **DIRECTIVE-8** A procedure with `error_stop` in its name must be treated as if it had `!@error_stop`, even without the directive.
@@ -72,6 +75,7 @@ A directive is written as `!@name` in the consecutive comments immediately befor
   2. `PASS`, `FAIL`, or `ERROR` must be determined according to `error_stop`.
   3. If there is an `x_fail` whose condition holds, that result must be changed to `X_FAIL` or `X_PASS`.
 - **DIRECTIVE-10** The same directive must be written at most once for a test, regardless of its condition. Otherwise, generation must fail with an error. For a test that fails with both compilers, `x_fail` can be written without a condition, with a reason that covers both.
+- **DIRECTIVE-11** A directive that does not belong to a test must make generation fail with an error. Examples are a directive that is separated from the procedure by a blank line, that stands behind a statement, or that precedes a procedure that is not a test. The same applies to a known directive that is written in another form, such as `!> @skip` or `! @skip`.
 
 ## Results (RESULT)
 
@@ -133,12 +137,13 @@ The arguments of `assert_equal` and `assert_array_equal` must have the names and
 
 - **GENERATE-1** `fortest generate <directory>` must write one main program that calls all tests in the directory to `<directory>/fortest_main.f90`.
 - **GENERATE-2** The same input must always generate the same content. The content must not include dates, absolute paths, the version of fortest, or line endings that depend on the environment.
-- **GENERATE-3** If the content does not change, the file must not be rewritten, so that it is not recompiled.
+- **GENERATE-3** If the content does not change, the file must not be rewritten, so that it is not recompiled. A difference only between the line endings LF and CRLF is not a change, because Git may convert them. The same applies to GENERATE-4.
 - **GENERATE-4** With `--check`, the command must not write the file, and must check whether the current file matches. If it differs or does not exist, the exit code must be 1.
 - **GENERATE-5** If an existing `fortest_main.f90` was not generated by fortest, the command must fail with an error without overwriting it. This must be determined by a marker in the first line.
 - **GENERATE-6** Tests with the same name in different modules must be called correctly.
 - **GENERATE-7** The generated code must conform to Fortran 2018. Lines must have at most 132 characters, and the number of continuation lines must be within the limit of the standard. The code must compile even with 1,000 tests.
 - **GENERATE-8** Once the file is generated, it must be possible to build and run the tests without Python.
+- **GENERATE-9** The exit code of `fortest generate` must be 0 if it succeeds, also with warnings, and 2 if it fails with an error. After an error, the existing file must be unchanged. All errors that are found must be shown, not only the first one. With `--check`, errors take precedence over the exit code 1 of GENERATE-4.
 
 ## Execution (RUN)
 
