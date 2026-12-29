@@ -57,6 +57,8 @@ end module
 - **DISCOVER-11** A target file without tests must cause a warning. A file directly inside the directory must also cause a warning if its name differs from that of a target file only in the case of the letters, or has another extension of Fortran (`.f95`, `.f03`, `.f08`, `.f18`, `.f`, `.for`, or `.ftn`).
 - **DISCOVER-12** If a target file cannot be read reliably, generation must fail with an error that shows the file name and the line number. This includes a line of the preprocessor (`#`), because the tests may depend on it, and a program unit whose end is not found.
 - **DISCOVER-13** An `include` line outside a procedure must cause a warning, because the included file is not examined.
+- **DISCOVER-14** Two modules with the same name in one directory must make generation fail with an error that shows both places. If only one of them were built, the tests of the other one would be missing.
+- **DISCOVER-15** A line for OpenMP (`!$ `) that seems to define a `test_*` procedure must cause a warning, because it is a comment without OpenMP.
 
 ## Directive comments (DIRECTIVE)
 
