@@ -197,6 +197,20 @@ def write_tests(directory: Path, procedures: str, module: str = "test_sample") -
     )
 
 
+def copy_library(directory: Path) -> None:
+    """
+    Copy the Fortran library as a package of fpm.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory for the copy, which must not exist
+    """
+    (directory / "fortran").mkdir(parents=True)
+    shutil.copytree(LIBRARY_DIRECTORY / "src", directory / "fortran" / "src")
+    shutil.copy(PYTHON_ROOT.parent / "fpm.toml", directory)
+
+
 @cache
 def _create_template(build_system: str) -> Path:
     """
@@ -210,9 +224,7 @@ def _create_template(build_system: str) -> Path:
         return directory
 
     # fpm finds the compiled library in a copy, because it uses relative paths.
-    (directory / "library" / "fortran").mkdir(parents=True)
-    shutil.copytree(LIBRARY_DIRECTORY / "src", directory / "library" / "fortran" / "src")
-    shutil.copy(PYTHON_ROOT.parent / "fpm.toml", directory / "library")
+    copy_library(directory / "library")
     (directory / "fpm.toml").write_text(FPM_MANIFEST)
     (directory / "src").mkdir()
     (directory / "src" / "sample.f90").write_text("module sample\nend module\n")
@@ -278,9 +290,32 @@ def create_cmake_project(
     return directory
 
 
-def configure(directory: Path, build_directory: str = "build") -> None:
+def use_local_library(directory: Path) -> list[str]:
+    """
+    Make a project that downloads the library use the one of this checkout.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory of the project. The dependency in its fpm.toml, if any, is replaced
+
+    Returns
+    -------
+    list[str]
+        Arguments for the configuration with CMake
+    """
+    manifest: Path = directory / "fpm.toml"
+    if manifest.exists():
+        copy_library(directory / "library")
+        text, count = re.subn(r"\{ git = .* \}", '{ path = "library" }', manifest.read_text(encoding="utf-8"))
+        assert count == 1
+        manifest.write_text(text, encoding="utf-8")
+    return [f"-DFETCHCONTENT_SOURCE_DIR_FORTEST-ASSERTIONS={PYTHON_ROOT.parent.as_posix()}"]
+
+
+def configure(directory: Path, build_directory: str = "build", *arguments: str) -> None:
     """
     Configure a project of CMake.
     """
     generator: list[str] = ["-G", "Ninja"] if os.name == "nt" else []
-    run_tool(directory, "cmake", *generator, "-S", ".", "-B", build_directory)
+    run_tool(directory, "cmake", *generator, "-S", ".", "-B", build_directory, *arguments)
