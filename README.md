@@ -7,18 +7,18 @@ A testing framework for Fortran with automated test discovery and execution, pow
 
 - Assertion functions for integers, reals, doubles, logicals, strings, and arrays
 - Automatic detection and handling of error stop in tests
-- Automatic test discovery for files matching `test_*.f90` pattern
-- Python-based test runner for flexible test discovery and execution
-- Integration with FPM, CMake, and Make build systems
-- Automatic build system detection with intelligent fallback
+- Automatic test discovery for files matching `test_*.f90` and `module_test_*.f90`
+- One generated main program for all tests, which can be built and run without Python
+- Every test is judged separately, also after an abnormal termination of another one
+- Integration with FPM and CMake
 
 
 ## Architecture
 
 fortest consists of two components:
 
-1. **Python runner** (installed via pip): Test discovery and execution engine
-2. **Fortran assertions** (installed via FPM/CMake/Make): Assertion functions used in test code
+1. **Python command** (installed via pip): Finds the tests, generates the main program, and calls the build system
+2. **Fortran library** (added by FPM or CMake): Assertions for the tests, and the execution of the main program
 
 
 ## Installation
@@ -120,23 +120,38 @@ contains
 end module test_sample_module
 ```
 
-### 3. Run your tests
+### 3. Add the main program to your build
+
+`fortest` writes the main program to `fortest_main.f90` in the directory of the tests. The build system must know it as `fortest_main`.
+
+With FPM, this is automatic for the directory `test`. If your `fpm.toml` has `auto-tests = false`, add:
+
+```toml
+[[test]]
+name = "fortest_main"
+source-dir = "test"
+main = "fortest_main.f90"
+```
+
+With CMake, run `fortest generate test/` once, so that the file exists. Then add to your `CMakeLists.txt`:
+
+```cmake
+enable_testing()
+add_executable(fortest_main
+    test/test_sample_module.f90
+    test/fortest_main.f90
+)
+target_link_libraries(fortest_main PRIVATE your_library fortest::assertions)
+add_test(NAME fortest_main COMMAND fortest_main)
+```
+
+### 4. Run your tests
 
 ```bash
 fortest
 ```
 
-Or specify a directory:
-
-```bash
-fortest path/to/tests/
-```
-
-Or with verbose output:
-
-```bash
-fortest -v
-```
+This generates the main program, builds it, and runs all tests of the directory `test`. Another directory can be specified, for example `fortest path/to/tests/`. With CMake, configure the project first, for example with `cmake -S . -B build`.
 
 
 ## Available Assertions
@@ -275,57 +290,18 @@ end module test_sample_module
 ```
 
 When a test subroutine name contains `error_stop`, fortest will:
-1. Run it in isolation
-2. Detect that the test caused an error stop
-3. Mark the test as **PASSED** (because error stop was expected)
-4. Continue running other tests
+1. Run it as the first test of a new process
+2. Mark it as `PASS` if it ends with `error stop`, and as `FAIL` if it runs to its end
+3. Mark it as `ERROR` if it ends with a runtime error, a signal, or a plain `stop`
+4. Continue running the other tests
 
 
 ## Examples
 
-The `examples/` directory contains complete working examples demonstrating fortest with different build systems:
+The `examples/` directory contains the same sample code and tests for CMake (`cmake/`), FPM (`fpm/`), and Make (`make/`). These projects do not register `fortest_main`, so `fortest` cannot run their tests as they are. The section [Quick Start](#quick-start) shows what must be added.
 
-- **cmake/**: CMake-based project example
-- **fpm/**: FPM-based project example  
-- **make/**: Make-based project example
+Make is not supported by `fortest`. Use `fortest generate`, and compile the generated file with your own rules.
 
-Each example contains the same sample code and tests, showing how fortest works seamlessly with different build systems.
-
-### CMake Example
-
-```bash
-cd examples/cmake
-cmake -S . -B build
-cmake --build build
-fortest test/
-```
-
-### FPM Example
-
-```bash
-cd examples/fpm
-fpm build
-fortest test/
-```
-
-### Make Example
-
-```bash
-cd examples/make
-make
-fortest test/
-```
-
-### How fortest Works
-
-After building your project (with FPM, CMake, or Make), `fortest` automatically:
-- Detects your build system (priority: FPM > CMake > Make)
-- Discovers test files (`test_*.f90`)
-- Generates test runners dynamically
-- Compiles and runs tests using build artifacts
-- Falls back to direct compilation with gfortran if no build system is found
-
-All three examples produce identical test output, demonstrating fortest's build system agnostic approach.
 
 ## Generating a Main Program
 
@@ -335,9 +311,9 @@ All three examples produce identical test output, demonstrating fortest's build 
 fortest generate test/
 ```
 
-It creates `test/fortest_main.f90`. Add this file to your build and to your repository. The tests can then be built and run without Python. Run the command again after adding, renaming, or removing a test. In CI, `fortest generate --check test/` exits with 1 if the file is missing or outdated.
+It creates `test/fortest_main.f90`. Add this file to your build and to your repository. The tests can then be built and run without Python. Run the command again after adding, renaming, or removing a test. In CI, run `fortest generate --check --strict test/`. It exits with 1 if the file is missing or outdated, and with 2 if there is an error or a warning.
 
-The command finds the subroutines without arguments whose names start with `test_`, in the modules of the files `test_*.f90` and `module_test_*.f90` directly inside the directory. It shows a warning for each `test_*` procedure that it cannot run.
+The command finds the subroutines without arguments whose names start with `test_`, in the modules of the files `test_*.f90` and `module_test_*.f90` directly inside the directory. It shows a warning for each `test_*` procedure that it cannot run, and for each test file in a subdirectory. With `--strict`, a warning is an error. The names of test modules must not start with `fortest_`.
 
 Do not write `private` in test modules. The main program cannot call a private test, so the command stops with an error. If you need `private`, add `public :: test_name` for each test.
 
@@ -360,67 +336,62 @@ subroutine test_nested_copy()
 
 ## Command Line Options
 
-```bash
-fortest [pattern] [options]
-
-Arguments:
-  pattern              Directory or file pattern to search for tests
-                       (default: current directory)
-
-Options:
-  --compiler COMPILER  Fortran compiler to use (default: gfortran)
-  -v, --verbose       Verbose output showing compilation commands
-  -h, --help          Show help message
+```
+fortest [directory] [options]
+fortest generate directory [--check] [--strict]
 ```
 
-```bash
-fortest generate directory [--check]
-```
+| Option | Meaning |
+|---|---|
+| `--timeout SECONDS` | Time limit for the execution of all tests (default: 300) |
+| `--strict` | Treat warnings about the test files as errors |
+| `-v`, `--verbose` | Show the commands that are executed |
+| `--version`, `-h`, `--help` | Show the version or the help |
+| `--compiler`, `--flag` | Compiler and compiler flags (only with FPM) |
+| `--filter TEXT` | Run only the tests whose `module.procedure` contains the text (only with FPM) |
+| `--list` | Show the names of the tests (only with FPM) |
+| `--report FILE` | Write the results as tab-separated text (only with FPM) |
+| `--no-isolation` | Run all tests in one process, for a debugger (only with FPM) |
+| `--no-color` | Do not color the output (only with FPM) |
+| `--build-dir DIRECTORY` | Build directory (only with CMake, default: `build`) |
+
+With CMake, start the executable itself to use the options that are only available with FPM, for example `build/fortest_main --filter addition`.
+
+The exit code is 0 if all tests succeed, 1 if a test fails or the time limit is exceeded, and 2 if the tests cannot be built or run. With FPM, the exit code of the main program is returned unchanged.
 
 If your test directory itself has the name `generate`, write `fortest ./generate` to run its tests.
+
+An endless loop is stopped only by the time limit. `ctest` has its own limit, and `fpm test` has none. If you stop the main program itself from outside, also stop its child process, for example by stopping the whole process group.
 
 
 ## Output Example
 
 ```
-Running Fortran tests...
-
-------------------------------------------------------------
-Testing: /home/user/project/examples/cmake/test/test_module_sample.f90
+Build system: fpm (/home/user/project)
+test/fortest_main.f90 is up to date (3 tests).
+Project is up to date
+fortest-executable: build/gfortran_28D735481485AC18/test/fortest_main
+Running test_module_sample.test_add_integers
 [PASS] add_integers(2, 3) should return 5
-[PASS] multiply_real(0.0, 100.0) should return 0.0
+Running test_module_sample.test_multiply_real
 [FAIL] multiply_real(0.0, 100.0) should return 0.0
-       expected = 1.00000000 vs actual = 0.00000000
-[PASS] divide_integer(4, 2) should return 2
-[FAIL] test_divide_integer_zero_division_fail
-       Test caused error stop or abnormal termination (exit code 1)
-[PASS] is_positive(42) should return true
-[PASS] is_positive(-7) should return false
+       expected = 1.00000000E+00 vs actual = 0.00000000E+00
+Running test_module_sample.test_error_stop_divide_integer_zero_division
+ERROR STOP Zero division
 
-==================================================
-Normal tests: 6
-[PASS]   4
-[FAIL]   2
-==================================================
+Results
+[PASS] test_module_sample.test_add_integers: Test of add_integers.
+[FAIL] test_module_sample.test_multiply_real: Test of multiply_real.
+    1 of 1 assertions failed
+[PASS] test_module_sample.test_error_stop_divide_integer_zero_division
 
-[PASS] test_error_stop_divide_integer_zero_division
-
-==================================================
-error_stop tests: 1
-[PASS]   1
-[FAIL]   0
-==================================================
-
-
-------------------------------------------------------------
-All tests completed.
-==================================================
-Total tests: 7
-[PASS]   5
-[FAIL]   2
-==================================================
-
-Some tests failed ✗
+Total: 3
+PASS: 2
+FAIL: 1
+ERROR: 0
+X_FAIL: 0
+X_PASS: 0
+SKIP: 0
 ```
 
 

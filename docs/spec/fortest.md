@@ -2,8 +2,6 @@
 
 This document specifies fortest. The design is described in [`docs/design.md`](../design.md).
 
-Some items are not implemented yet.
-
 - "Must" marks a requirement, and "may" marks an option.
 - Every item has a number, and tests refer to it. Numbers must not be reassigned, and the number of a withdrawn item must not be reused.
 
@@ -48,7 +46,7 @@ end module
 - **DISCOVER-2** A `subroutine` that is directly inside a module, has a name starting with `test_`, and has no arguments is a test. Fortran names are case-insensitive.
 - **DISCOVER-3** The module name must be taken from the `module` statement in the source. It may differ from the file name. One file may contain several modules.
 - **DISCOVER-4** Internal procedures, declarations inside an `interface`, and anything inside comments or strings must not be treated as tests.
-- **DISCOVER-5** A `test_*` procedure that cannot be called as a test must not be treated as a test, and must cause a warning. These are procedures with arguments, functions, `entry` statements, `module procedure` bodies, and procedures inside a `submodule` or outside a module. The procedures of DISCOVER-4 need no warning. The warning must include the file name and the line number.
+- **DISCOVER-5** A `test_*` procedure that cannot be called as a test must not be treated as a test, and must cause a warning. These are procedures with arguments, functions, `entry` statements, `module procedure` bodies, and procedures inside a `submodule` or outside a module. The same applies to the declaration `module subroutine test_*` without arguments in an `interface`, if the module that contains it has no body for it. The other procedures of DISCOVER-4 need no warning. The warning must include the file name and the line number.
 - **DISCOVER-6** If a target file contains a main program, with or without a `program` statement, generation must fail with an error that shows the file name. The error must advise the user to rewrite the program as a module procedure, or to rename the file so that it is not a target. A file that has the word `program` only in comments or strings must not be regarded as containing a main program.
 - **DISCOVER-7** Declarations written with continuation lines (`&`) must be read correctly.
 - **DISCOVER-8** Tests must be ordered by file name, and within a file by their order in the source. File names are compared by the code points of their characters. The order must not depend on the environment.
@@ -58,7 +56,9 @@ end module
 - **DISCOVER-12** If a target file cannot be read reliably, generation must fail with an error that shows the file name and the line number. This includes a line of the preprocessor (`#`), because the tests may depend on it, and a program unit whose end is not found.
 - **DISCOVER-13** An `include` line outside a procedure must cause a warning, because the included file is not examined.
 - **DISCOVER-14** Two modules with the same name in one directory must make generation fail with an error that shows both places. If only one of them were built, the tests of the other one would be missing.
-- **DISCOVER-15** A line for OpenMP (`!$ `) that seems to define a `test_*` procedure must cause a warning, because it is a comment without OpenMP.
+- **DISCOVER-15** Lines for OpenMP (`!$ `) that seem to define a `test_*` procedure must cause a warning, because they are comments without OpenMP. This must also be found if the statement is divided by continuation lines, some of which may be ordinary lines. If the source cannot be read with these lines, this must also cause a warning.
+- **DISCOVER-16** A file with the name of a target file in a subdirectory, at any depth, must cause a warning. Its tests must not be run. Subdirectories whose names start with `.`, the directory of `--build-dir`, and symbolic links to directories must not be examined. A subdirectory that cannot be read must cause a warning.
+- **DISCOVER-17** A module that contains tests and whose name starts with `fortest_` must make generation fail with an error that advises the user to rename it, because the generated program uses such names itself.
 
 ## Directive comments (DIRECTIVE)
 
@@ -145,7 +145,8 @@ The arguments of `assert_equal` and `assert_array_equal` must have the names and
 - **GENERATE-6** Tests with the same name in different modules must be called correctly.
 - **GENERATE-7** The generated code must conform to Fortran 2018. Lines must have at most 132 characters, and the number of continuation lines must be within the limit of the standard. The code must compile even with 1,000 tests.
 - **GENERATE-8** Once the file is generated, it must be possible to build and run the tests without Python.
-- **GENERATE-9** The exit code of `fortest generate` must be 0 if it succeeds, also with warnings, and 2 if it fails with an error. After an error, the existing file must be unchanged. All errors that are found must be shown, not only the first one. With `--check`, errors take precedence over the exit code 1 of GENERATE-4.
+- **GENERATE-9** The exit code of `fortest generate` must be 0 if it succeeds, also with warnings (except for GENERATE-10), and 2 if it fails with an error. After an error, the existing file must be unchanged. All errors that are found must be shown, not only the first one. With `--check`, errors take precedence over the exit code 1 of GENERATE-4.
+- **GENERATE-10** With `--strict`, a warning must be treated as an error: the exit code must be 2, and the file must not be written. All warnings must be shown. The option must be available for `fortest generate`, also together with `--check`, and for `fortest`, which must then neither build nor run.
 
 ## Execution (RUN)
 
@@ -170,8 +171,9 @@ This section specifies the behavior of the main program of the tests, which is t
 
 - **COMMAND-1** `fortest [directory]` must generate, build, and run in sequence. If the directory is omitted, the target must be `test`.
 - **COMMAND-2** Building must be left to the standard commands of the build system that is found. fortest must not call the compiler directly.
-  - **`fpm.toml` is found**: the command must run `fpm test fortest_main --runner "echo fortest-executable:"`. This only builds, and shows the location of the executable as `fortest-executable: <path>`. The command must then start that executable directly, in the directory of the project. If the build fails, this line is not shown and the exit code is 1.
-  - **`CMakeLists.txt` is found**: the command must run `cmake --build <build directory>`, and then `ctest --output-on-failure --no-tests=error --timeout <seconds>` in the build directory.
+  - The project is the nearest directory, from the specified directory upwards, that contains `fpm.toml`, or a `CMakeLists.txt` that calls `project()`. A `CMakeLists.txt` without this call belongs to a project further up. If both files are found in the same directory, fpm must be used. The command must show the build system and the directory of the project.
+  - **`fpm.toml` is found**: the command must run `fpm test fortest_main --runner "echo fortest-executable:"`. This only builds, and shows the location of the executable as `fortest-executable: <path>`. The command must then start that executable directly, in the directory of the project. If the build fails, this line is not shown and the exit code of fpm is 1. If fpm fails, or if there is not exactly one such line with an existing file, the exit code of the command must be 2.
+  - **`CMakeLists.txt` is found**: the command must run `cmake --build <build directory>`, then the checks of COMMAND-10 and COMMAND-11, and then `ctest --output-on-failure --no-tests=error --timeout <seconds>` in the build directory.
 - **COMMAND-3** If the build fails, the command must show its output, and the exit code must be 2. It must not run the result of a previous build.
 - **COMMAND-4** If no build system is found, the command must show how to use `fortest generate`, and the exit code must be 2.
 - **COMMAND-5** `--compiler` and `--flag` must be passed to fpm. With CMake, the command must show that they are not available, and the exit code must be 2, because they are determined at configuration time.
@@ -179,13 +181,17 @@ This section specifies the behavior of the main program of the tests, which is t
   - With fpm, the command must start the main program in a new process group and stop the whole group. It must pass a temporary directory with `--work-directory`, and delete it at the end.
   - With CMake, CTest stops the run including its child processes. `--timeout` is the limit for each test of CTest, and the property `TIMEOUT` of a test takes precedence. Since `fortest_main` is registered as one test, it is the limit for all tests of fortest.
   - The test that was running is known from the output of RUN-12.
-- **COMMAND-7** With fpm, the command must return the exit code of the main program unchanged. With CMake, it must return 1 if `ctest` fails.
-- **COMMAND-8** `--filter`, `--list`, `--report`, `--no-isolation`, and `--no-color` must be passed to the main program with fpm. They are not available with CMake, so the command must show how to start the executable directly, and the exit code must be 2.
+  - If the command itself is interrupted by Ctrl+C or is asked to terminate, it must stop the running program in the same way, and end with exit code 130. This also applies during the build.
+- **COMMAND-7** With fpm, the command must return the exit code of the main program unchanged. With CMake, it must return 1 if `ctest` fails. The command must return 0 only if the main program or `ctest` has run to its end and succeeded. With fpm, the command must therefore check that the main program has written the file of `--report`, which it does only at its end. If the user has not given `--report`, the command must use a temporary file. If the file is missing although the exit code is 0, the exit code must be 2. An example is a test that calls `stop` with `--no-isolation`.
+- **COMMAND-8** `--filter`, `--list`, `--report`, `--no-isolation`, and `--no-color` must be passed to the main program with fpm. They are not available with CMake, so the command must show how to start the executable directly, and the exit code must be 2. A relative path of `--report` refers to the current directory of the command. An existing file must be deleted before the build, for the same reason as in RUN-14.
 - **COMMAND-9** Arguments must be handled as follows.
-  - Individual files and patterns are not accepted. If one is given, the command must refer to `--filter`, and the exit code must be 2.
-  - `--build-dir` must be the build directory of CMake. The default must be `build`. If it is given with fpm, the exit code must be 2.
+  - Individual files and patterns are not accepted. If one is given, or more than one directory, the command must refer to `--filter`, and the exit code must be 2. The directory `generate` must be written as `./generate`.
+  - `--build-dir` must be the build directory of CMake. The default must be `build` in the directory of the project. A relative path that is given refers to the current directory of the command. If the directory has not been configured, the command must show how to do this, and the exit code must be 2. If `--build-dir` is given with fpm, the exit code must be 2.
   - `-v` must show the commands that are executed. `--version` must show `fortest` and its version, and end with exit code 0.
-- **COMMAND-10** With CMake, the command must obtain the list of tests with `ctest --show-only=json-v1` before running them, and must check that the `command` of a test contains the executable of `fortest_main`. Otherwise, it must show how to write `add_test`, and the exit code must be 2. `--no-tests=error` alone does not notice this if other tests are registered.
+  - All combinations of arguments must be checked before a file is written or a program is started.
+- **COMMAND-10** With CMake, the command must obtain the list of tests with `ctest --show-only=json-v1` before running them, and must check that the `command` of a test contains the executable of `fortest_main`. Otherwise, it must show how to write `add_test`, and the exit code must be 2. `--no-tests=error` alone does not notice this if other tests are registered. The executable is recognized by its file name `fortest_main` or `fortest_main.exe`. A test with a property that prevents its execution or changes the meaning of its exit code (`DISABLED`, `WILL_FAIL`, `SKIP_RETURN_CODE`, `SKIP_REGULAR_EXPRESSION`, or `PASS_REGULAR_EXPRESSION`) must not count, because a failure could be reported as a success.
+- **COMMAND-11** Before the tests are run, the output of `--list` of the main program must be compared with the names of the tests that were found, including their order. If they differ, the command must advise the user to check which file is built, and the exit code must be 2. Otherwise, other tests could be run and succeed, for example if `fortest test/unit` writes a main program but the build uses the one in `test`. The time limit of `--timeout` also applies to this check, but the exit code is then 2. With CMake, the `command` of COMMAND-10 must be used, in the working directory and with the environment variables (`WORKING_DIRECTORY` and `ENVIRONMENT`) of the test. If several tests contain the executable, one of them must have the same names.
+- **COMMAND-12** The warnings of the generation must be shown before the build, and once more at the end, because they are easily overlooked among the output of the build and of the tests.
 
 ## Compatibility (COMPAT)
 

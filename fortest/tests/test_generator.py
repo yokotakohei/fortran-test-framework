@@ -145,7 +145,7 @@ def run_command(directory: Path, *arguments: str) -> tuple[int, str]:
     completed = subprocess.run(
         [sys.executable, "-m", "fortest_cli.main", *arguments],
         cwd=directory, env={**os.environ, "PYTHONPATH": str(PYTHON_ROOT)},
-        capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS,
+        capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=COMMAND_TIMEOUT_SECONDS,
     )
     return completed.returncode, completed.stdout + completed.stderr
 
@@ -301,6 +301,35 @@ def test_warning_of_the_command(project: Path) -> None:
     assert (project / "test" / "fortest_main.f90").read_text() == SAMPLE_PROGRAM
 
 
+@pytest.mark.parametrize("options", [["--strict"], ["--strict", "--check"]], ids=" ".join)
+@pytest.mark.parametrize("content", [None, SAMPLE_PROGRAM, f"{MARKER}\nold\n"], ids=["missing", "current", "old"])
+def test_strict(project: Path, options: list[str], content: str | None) -> None:
+    """
+    GENERATE-10 With --strict, a warning is an error, and the file is unchanged.
+    """
+    path: Path = project / "test" / "fortest_main.f90"
+    if content is not None:
+        path.write_text(content)
+    (project / "test" / "unit").mkdir()
+    (project / "test" / "unit" / "test_b.f90").write_text("")
+    (project / "test" / "test_c.F90").write_text("")
+    exit_code, output = run_command(project, "generate", "test", *options)
+    assert exit_code == 2
+    assert "--strict" in output
+    for name in ["test_b.f90", "test_c.F90"]:
+        assert name in output
+    assert (path.read_text() if path.exists() else None) == content
+
+
+def test_strict_without_warnings(project: Path) -> None:
+    """
+    GENERATE-4, GENERATE-10 Without warnings, --strict has no effect.
+    """
+    assert run_command(project, "generate", "test", "--strict", "--check")[0] == 1
+    assert run_command(project, "generate", "test", "--strict")[0] == 0
+    assert run_command(project, "generate", "test", "--strict", "--check")[0] == 0
+
+
 @pytest.mark.parametrize("arguments", [
     [], ["missing"], ["test/test_error.f90"], ["test", "other"], ["test", "--unknown"], ["empty"],
 ], ids=" ".join)
@@ -337,19 +366,11 @@ def test_messages_with_other_encoding(project: Path) -> None:
     assert "Traceback" not in output
 
 
-@pytest.mark.skipif(COMPILER != "gfortran", reason="the old command calls gfortran")
 def test_directory_named_generate(project: Path) -> None:
     """
-    The old command still runs the tests of a directory with the name "generate".
+    GENERATE-1 The directory may have the same name as the command.
     """
     (project / "test").rename(project / "generate")
-    for argument in ["generate", "./generate"]:
-        exit_code, output = run_command(project, argument)
-        assert "Total tests: 2" in output
-        assert exit_code == 0
-    assert not (project / "generate" / "fortest_main.f90").exists()
-
-    # The new command can also use this directory.
     assert run_command(project, "generate", "generate")[0] == 0
     assert (project / "generate" / "fortest_main.f90").exists()
 

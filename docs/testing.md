@@ -46,3 +46,9 @@ These cases must be executed with a main program that is written by hand, and on
 - A test that is not found is not noticed by its user. For every form of source that cannot be read, the tests must therefore require an error or a warning with the file name and the line number.
 - The number of registered tests must be compared with the number of procedures that is counted in another way than the discovery does.
 - Generated programs must be compiled without warnings, and executed, with both gfortran and ifx.
+
+## The fortest command
+
+- The command must be tested with the real fpm and CMake, not with replacements. fpm must be tested with an old and a new version, because the command reads its output.
+- For every way in which something else than the tests of the directory could be built or run, there must be a test that requires a nonzero exit code: a failed build with an executable of a previous build, a main program of another directory, or a registration in CTest that does not run the tests.
+- After a timeout and an interruption, the tests must look for remaining processes and files.

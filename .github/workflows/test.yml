@@ -9,13 +9,22 @@ permissions:
 
 jobs:
   pytest:
-    name: pytest (gfortran ${{ matrix.gfortran }})
+    name: pytest (gfortran ${{ matrix.gfortran }}, fpm ${{ matrix.fpm }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      # An old and a new version of fpm are used, because fortest reads the output of fpm.
       matrix:
-        gfortran: ["13", "14"]
+        include:
+          - gfortran: "13"
+            fpm: "0.9.0"
+            fpm-file: fpm-0.9.0-linux-x86_64
+            fpm-sha256: d8c5d0070a04725624c00a3cbc28e9e5187f8ac522509ba2290e21da1c4477e8
+          - gfortran: "14"
+            fpm: "0.14.0"
+            fpm-file: fpm-0.14.0-linux-x86_64-gcc-14
+            fpm-sha256: 8dbc48ce5491cb862cfc1ec8740dcb2da0ec1555db079ace31a01b3a6e6f3437
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The fortest command and its tests call the compiler by the name "gfortran".
+      # fpm, CMake, and the tests call the compiler by the name "gfortran".
       - name: Install gfortran
         run: |
           sudo apt-get update
@@ -32,23 +41,31 @@ jobs:
           ln -s "$(command -v gfortran-${{ matrix.gfortran }})" "$RUNNER_TEMP/compiler/gfortran"
           echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
 
+      - name: Install fpm
+        run: |
+          mkdir "$RUNNER_TEMP/fpm"
+          curl -sSLf -o "$RUNNER_TEMP/fpm/fpm" "https://github.com/fortran-lang/fpm/releases/download/v${{ matrix.fpm }}/${{ matrix.fpm-file }}"
+          echo "${{ matrix.fpm-sha256 }}  $RUNNER_TEMP/fpm/fpm" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/fpm/fpm"
+          echo "$RUNNER_TEMP/fpm" >> "$GITHUB_PATH"
+
       - name: Install the Python package
         run: python -m pip install pytest -e fortest/
 
       - name: Check the compiler version
-        run: gfortran --version | head -n 1 | grep -F " ${{ matrix.gfortran }}."
+        run: |
+          gfortran --version | head -n 1 | grep -F " ${{ matrix.gfortran }}."
+          fpm --version | head -n 1 | grep -F " ${{ matrix.fpm }},"
 
-      # -rsx lists skipped tests and known defects, so that neither is hidden.
+      # -rsx lists skipped tests and expected failures, so that neither is hidden.
       - name: Run the tests
         working-directory: fortest
         run: python -m pytest -rsx
 
-  # Check that the Fortran library and the main programs written by "fortest generate"
-  # also compile and run with ifx.
-  # The other test files would check nothing with ifx, so they are not run here:
-  # they either need no compiler or always call gfortran, as the present "fortest" command does.
-  library-ifx:
-    name: library (ifx)
+  # Check that the Fortran library, the generated main programs, and the fortest command
+  # also work with ifx. test_discovery.py is not run here, because it needs no compiler.
+  ifx:
+    name: pytest (ifx)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -70,14 +87,24 @@ jobs:
           cp -P "$RUNNER_TEMP"/ifx/lib/lib{imf,intlc,svml,irng,ifcore,ifcoremt,ifport}.so* "$RUNNER_TEMP/ifx-runtime"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ifx-runtime" >> "$GITHUB_ENV"
 
+      - name: Install fpm
+        run: |
+          mkdir "$RUNNER_TEMP/fpm"
+          curl -sSLf -o "$RUNNER_TEMP/fpm/fpm" "https://github.com/fortran-lang/fpm/releases/download/v0.14.0/fpm-0.14.0-linux-x86_64-gcc-14"
+          echo "8dbc48ce5491cb862cfc1ec8740dcb2da0ec1555db079ace31a01b3a6e6f3437  $RUNNER_TEMP/fpm/fpm" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/fpm/fpm"
+          echo "$RUNNER_TEMP/fpm" >> "$GITHUB_PATH"
+
       - name: Install pytest
         run: python -m pip install pytest
 
       - name: Check the compiler version
         run: ifx --version
 
-      - name: Run the tests of the Fortran library and the generated programs
+      - name: Run the tests that use the compiler
         working-directory: fortest
         env:
           FC: ifx
-        run: python -m pytest -rsx tests/test_assertions.py tests/test_runner.py tests/test_generator.py
+        run: >-
+          python -m pytest -rsx tests/test_assertions.py tests/test_runner.py tests/test_generator.py
+          tests/test_command.py tests/test_missed_failures.py tests/test_library_build.py

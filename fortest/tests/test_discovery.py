@@ -6,6 +6,7 @@ Tests of the discovery of tests and of the directives (DISCOVER, DIRECTIVE).
 # Therefore, most cases state either the tests that must be found, or the line and
 # the text of the message that must be shown.
 
+import os
 import re
 from pathlib import Path
 
@@ -223,7 +224,7 @@ def test_other_procedures(tmp_path: Path, body: str) -> None:
     "interface test_b\nmodule procedure test_c, test_d\nend interface test_b",
     "interface operator(+)\nmodule procedure add\nend interface operator(+)",
     "interface assignment (=)\nprocedure set\nendinterface",
-    "interface\nmodule subroutine test_b()\nend subroutine\nend interface",
+    "interface\nmodule subroutine test_b(x)\nend subroutine\nmodule function test_c()\nend function\nend interface",
     "type :: t\ninteger :: i\nprivate\ncontains\nprivate\nprocedure :: test_b\nend type",
     "type t\nend type t\ntype, extends(t) :: u\nend type\ntype, abstract :: v; end type v\ntype(t) :: x",
     "type :: t(k)\ninteger, kind :: k\nend type",
@@ -322,6 +323,132 @@ def test_include_line(tmp_path: Path) -> None:
     check_problem(discovery.warnings, 7, "include")
 
 
+@pytest.mark.parametrize("name", ["test_a.f90", "module_test_a.f90"])
+@pytest.mark.parametrize("directory", ["unit", "unit/deep/er", "build", "test_x.f90"])
+def test_file_in_a_subdirectory(tmp_path: Path, directory: str, name: str) -> None:
+    """
+    DISCOVER-16 A test file in a subdirectory causes a warning, and is not run.
+    """
+    (tmp_path / "test_z.f90").write_text(in_module("subroutine test_x\nend"))
+    (tmp_path / directory).mkdir(parents=True)
+    (tmp_path / directory / name).write_text("not Fortran")
+    (tmp_path / directory / "helper.f90").write_text("not Fortran")
+
+    discovery = discover_tests(tmp_path)
+    assert names(discovery) == ["test_m.test_x"]
+    check_problem(discovery.warnings, None, "subdirectory", name)
+    assert Path(directory).name in str(discovery.warnings[0])
+
+
+def test_only_files_in_subdirectories(tmp_path: Path) -> None:
+    """
+    DISCOVER-9, DISCOVER-16 The error of a directory without tests is not the only message.
+    """
+    (tmp_path / "unit").mkdir()
+    (tmp_path / "unit" / "test_a.f90").write_text(in_module("subroutine test_x\nend"))
+    discovery = discover_tests(tmp_path)
+    check_problem(discovery.warnings, None, "subdirectory")
+    assert len(discovery.errors) == 1
+
+
+def test_directories_that_are_not_examined(tmp_path: Path) -> None:
+    """
+    DISCOVER-16 Hidden directories, the build directory, and symbolic links are ignored.
+    """
+    for directory in [".hidden/a", "unit/.hidden", "unit/build", "outside"]:
+        (tmp_path / "test" / directory).mkdir(parents=True)
+        (tmp_path / "test" / directory / "test_a.f90").write_text("not Fortran")
+    (tmp_path / "test" / "outside").rename(tmp_path / "outside")
+    (tmp_path / "test" / "test_z.f90").write_text(in_module("subroutine test_x\nend"))
+    try:
+        (tmp_path / "test" / "link").symlink_to(tmp_path / "outside", target_is_directory=True)
+        (tmp_path / "test" / "loop").symlink_to(tmp_path / "test", target_is_directory=True)
+    except OSError:
+        print("symbolic links are not available")
+
+    # Only a directory with the same path is the build directory, not one with the same name.
+    build: Path = tmp_path / "test" / "unit" / "build"
+    assert discover_tests(tmp_path / "test", build).warnings == []
+    check_problem(discover_tests(tmp_path / "test", tmp_path / "build").warnings, None, "subdirectory")
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="the permissions have no effect"
+)
+def test_unreadable_subdirectory(tmp_path: Path) -> None:
+    """
+    DISCOVER-16 A subdirectory that cannot be read causes a warning.
+    """
+    (tmp_path / "test_z.f90").write_text(in_module("subroutine test_x\nend"))
+    (tmp_path / "unit").mkdir(mode=0)
+    try:
+        check_problem(discover_tests(tmp_path).warnings, None, "cannot be read", "unit")
+    finally:
+        (tmp_path / "unit").chmod(0o700)
+
+
+@pytest.mark.parametrize(("body", "warning_count"), [
+    ("", 1),
+    ("module subroutine test_other()\nend", 1),
+    ("subroutine helper\ncontains\nsubroutine test_b()\nend\nend", 1),
+    ("MODULE SUBROUTINE Test_B()\nend", 0),
+])
+def test_declared_module_procedure(tmp_path: Path, body: str, warning_count: int) -> None:
+    """
+    DISCOVER-5 A test whose body stands in a submodule of another file causes a warning.
+    """
+    specification = "interface\nmodule subroutine test_b()\nend subroutine\nend interface"
+    discovery = discover(tmp_path, test_a=in_module(f"{body}\nsubroutine test_last\nend", specification))
+    assert "test_m.test_last" in names(discovery)
+    assert len(discovery.warnings) == warning_count
+    if warning_count:
+        check_problem(discovery.warnings, 3, "test_b is not run, because its body is not in this module")
+
+
+def test_declared_module_procedure_with_short_body(tmp_path: Path) -> None:
+    """
+    DISCOVER-5 A body in the same module causes only its own warning.
+    """
+    specification = "interface\nmodule subroutine test_b\nend subroutine\nend interface"
+    body = "module procedure test_b\nend procedure\nsubroutine test_last\nend"
+    discovery = discover(tmp_path, test_a=in_module(body, specification))
+    assert names(discovery) == ["test_m.test_last"]
+    check_problem(discovery.warnings, 7, "module procedure body")
+
+
+def test_declared_module_procedure_of_a_submodule(tmp_path: Path) -> None:
+    """
+    DISCOVER-5 A submodule can also declare a procedure whose body stands elsewhere.
+    """
+    discovery = discover(tmp_path, test_a=in_module("subroutine test_last\nend"), test_b=(
+        "submodule (test_m) s\ninterface\nmodule subroutine test_b()\nend\nend interface\nend submodule\n"
+    ))
+    assert names(discovery) == ["test_m.test_last"]
+    assert "test_b.f90:3: test_b is not run" in "".join(map(str, discovery.warnings))
+
+
+@pytest.mark.parametrize("name", ["fortest_tests", "FORTEST_add_1", "fortest_main", "fortest_x"])
+def test_reserved_module_name(tmp_path: Path, name: str) -> None:
+    """
+    DISCOVER-17 A test module with a name of the generated program is an error with advice.
+    """
+    text = f"module {name}\ncontains\nsubroutine test_a\nend\nend module\n"
+    discovery = discover(tmp_path, test_a=f"\n{text}")
+    check_problem(discovery.errors, 2, "Rename")
+    assert name in str(discovery.errors[0])
+
+
+def test_similar_module_names(tmp_path: Path) -> None:
+    """
+    DISCOVER-17 Other names, and modules without tests, are accepted.
+    """
+    discovery = discover(tmp_path, test_a=(
+        "module fortest_helpers\nend module\nmodule fortests\ncontains\nsubroutine test_a\nend\nend\n"
+        "module my_fortest_x\ncontains\nsubroutine test_a\nend\nend\n"
+    ))
+    assert names(discovery) == ["fortests.test_a", "my_fortest_x.test_a"]
+
+
 @pytest.mark.parametrize("line", ["!$ subroutine test_b()", "  !$ PURE Subroutine Test_b", "!$\tfunction test_b()"])
 def test_line_for_openmp(tmp_path: Path, line: str) -> None:
     """
@@ -331,6 +458,47 @@ def test_line_for_openmp(tmp_path: Path, line: str) -> None:
     discovery = discover(tmp_path, test_a=in_module(body))
     assert names(discovery) == ["test_m.test_a"]
     check_problem(discovery.warnings, 8, "OpenMP")
+
+
+@pytest.mark.parametrize("lines", [
+    "!$ subroutine &\n!$ test_b()",
+    "!$ subroutine &\n!$ &test_b()",
+    "!$ subroutine & ! comment\n\n! comment\n!$ & test_b()",
+    "!$ subrou&\n!$ &tine test&\n!$&_b()",
+    "!$ x = 1; subroutine test_b",
+    # Only some of the lines are for OpenMP.
+    "!$ subroutine &\ntest_b()",
+    "!$ module procedure &\n!$ test_b",
+])
+def test_continued_lines_for_openmp(tmp_path: Path, lines: str) -> None:
+    """
+    DISCOVER-15 A statement for OpenMP is also found if it is divided.
+    """
+    discovery = discover(tmp_path, test_a=in_module(f"subroutine test_a\nend\n{lines}\n!$ end subroutine test_b"))
+    assert names(discovery) == ["test_m.test_a"]
+    check_problem(discovery.warnings, 6, "OpenMP")
+
+
+def test_unreadable_lines_for_openmp(tmp_path: Path) -> None:
+    """
+    DISCOVER-15 Lines for OpenMP that cannot be read cause a warning.
+    """
+    discovery = discover(tmp_path, test_a=in_module("subroutine test_a\n!$ print *, 'a\nend"))
+    assert names(discovery) == ["test_m.test_a"]
+    check_problem(discovery.warnings, 5, "OpenMP")
+
+
+@pytest.mark.parametrize("line", [
+    "!$ x = omp_get_thread_num()", "!$ call subroutine_of(test_a)", "x = 1 !$ subroutine test_b",
+    "!$omp parallel do", "!$ print *, 'subroutine test_b'", "!$ call x(1, &\n!$ 2)",
+])
+def test_harmless_lines_for_openmp(tmp_path: Path, line: str) -> None:
+    """
+    DISCOVER-15 Lines for OpenMP that define no test cause no warning.
+    """
+    discovery = discover(tmp_path, test_a=in_module(f"subroutine test_a\n{line}\nend"))
+    assert names(discovery) == ["test_m.test_a"]
+    assert discovery.warnings == []
 
 
 # Files that are rejected.

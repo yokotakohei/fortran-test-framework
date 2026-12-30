@@ -16,14 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from projects import LIBRARY_SOURCES
 
 # Compiler under test.
 COMPILER: str = os.environ.get("FC", "gfortran")
-
-# Source of the assertion library.
-LIBRARY_SOURCE: Path = (
-    Path(__file__).resolve().parents[2] / "fortran" / "src" / "module_fortest_assertions.f90"
-)
 
 # Flags that report every warning and code outside the standard. The library must
 # also compile in projects that build everything as Fortran 2008.
@@ -415,7 +411,7 @@ def executable(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPath
     # Build it together with the library.
     result: Path = directory / "assertion_cases.exe"
     completed = run_command(
-        [COMPILER, *request.param, str(LIBRARY_SOURCE), str(source), "-o", str(result)], directory
+        [COMPILER, *request.param, *map(str, LIBRARY_SOURCES), str(source), "-o", str(result)], directory
     )
     if completed.returncode != 0:
         raise RuntimeError(f"The program was not built:\n{completed.stdout}{completed.stderr}")
@@ -524,7 +520,7 @@ def test_library_has_no_warnings(tmp_path: Path, flags: list[str]) -> None:
     The library conforms to the standard and compiles without warnings.
     """
     # Compile only the library with all warnings.
-    completed = run_command([COMPILER, *flags, "-c", str(LIBRARY_SOURCE)], tmp_path)
+    completed = run_command([COMPILER, *flags, "-c", *map(str, LIBRARY_SOURCES)], tmp_path)
 
     # Any output is a warning or an error.
     assert completed.stdout + completed.stderr == ""
