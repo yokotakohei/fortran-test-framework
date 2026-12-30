@@ -150,11 +150,13 @@ Notes:
 - `stop 1` must be used to end after a failure. `quiet=` must not be used, because gfortran rejects it with `-std=f2008`, which users may choose for their whole project. `STOP 1` therefore appears on the standard error, and gfortran may add a note about floating-point exceptions.
 - `cmdstat` must be examined as well as `exitstat`. If the child was not started, it must be an internal error. However, gfortran also sets `cmdstat` if a child that was started ends with exit code 126 or 127. The child was therefore started if it has written a record, regardless of `cmdstat`. ifx does not set `exitstat` if the exit code is 127, so the variable must be 127 before the call. `cmdstat` and `cmdmsg` must always be passed to `execute_command_line`. Without them, the parent stops when the call fails.
 - Simultaneous runs must not use the same temporary files. Each run creates its own directory with `mkdir`, whose name contains the time, and changes the name until `mkdir` succeeds. `open` with `status="new"` is not sufficient, because with ifx 2026.3 two simultaneous runs may both create the same file.
-- To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell, and so does the quotation of the names of the files. Windows is recognized by the environment variable `OS`. The commands for Windows are not tested in CI. They have only been tried by hand with a small program and gfortran 12.2.
+- To examine the standard error, for `message` and for runtime errors, the standard error of the child is redirected to a file. After it is read, its content must be written to the standard error of the parent, so that it stays visible to the user. The notation for redirection (`2>`) is outside the standard and depends on the shell, and so does the quotation of the names of the files. Windows is recognized by the environment variable `OS`.
 - The command for the POSIX shell must end with `; exit $?`. A shell may replace itself with the last command, as bash does for commands without redirection. If a signal then ended the child, gfortran would return the raw status, such as 9, instead of 137, and the signal would not be detected.
 - If a test changes the current directory, a relative path of the record file becomes invalid, and the run ends with an internal error. An absolute path for `--work-directory` avoids this.
 - `error stop` with a code that is not a constant is not allowed in Fortran 2008. The exit codes must therefore be constants.
 - The parent must `flush` the standard output before starting a child, so that the outputs of the parent and the child are not mixed.
+- On Windows, `raise` with a signal such as `SIGTERM` ends a program with exit code 3 and without a message, like `error stop 3`. An `error_stop` test without `code` and `message` cannot distinguish them.
+- `mkdir` of Windows also creates missing parent directories. A missing directory of `--work-directory` is therefore created there, instead of being an error.
 - An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by CTest. The test that was running is the last name shown on the standard output (RUN-12). Stopping only the parent leaves the child in the infinite loop, so the whole process group must be stopped. The README must explain this.
 
 ## Report file
@@ -212,26 +214,3 @@ Bytes that are not valid UTF-8, for example in comments with another encoding, m
 | Run everything in one process | After abnormal termination the remaining tests are not run, and `stop` is not distinguished from success |
 | Use `fork` or signals of C | It is no longer Fortran only, and does not work on Windows |
 | Do not keep the generated file in the repository | Python becomes necessary to run the tests |
-
-## Changes visible to users
-
-Results change in the following cases. In each case, a failure that was missed becomes visible, or a false failure disappears. These changes must be listed in the CHANGELOG and the README.
-
-| Change | Effect |
-|---|---|
-| An array that contains NaN is a failure | False successes disappear |
-| Strings that differ in trailing blanks are a failure, including arrays of strings | Use `trim` for a comparison that ignores blanks |
-| A tolerance that is negative, NaN, or infinite is a failure | False successes disappear |
-| Equal values are equal with `tol=0` | False failures disappear |
-| Infinities of the same sign are equal | False failures disappear |
-| A test without assertions is a failure | `error_stop` tests are not affected |
-| A test that ends before its end is a failure | False successes disappear |
-| `fortest_main.f90` is necessary | The `fortest` command creates it automatically |
-| It does not work in a directory without a build system | Make it an fpm or CMake project |
-| A target file that contains a main program is an error | Rewrite it as a module procedure, or rename the file. Version 0.1.0 treats such a file as an `error stop` test: it fails if it ends normally, and succeeds if it terminates abnormally |
-| `print_summary` ends with exit code 1 after a failure | CI notices the failure. Pass `stop_on_failure=.false.` to keep the previous behavior |
-| The build must be configured | Add `add_executable` and `add_test` with CMake, or `[[test]]` with fpm if `auto-tests = false`. The README must show examples |
-| Individual files and patterns cannot be specified | Use `--filter` |
-| A comment that starts with `!@` is a directive | Rewrite other comments of this form in test files |
-| A test file with lines of the preprocessor is an error | Move the conditional code to another file |
-| A test module whose name starts with `fortest_` is an error | Rename the module |
