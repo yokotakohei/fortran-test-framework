@@ -47,6 +47,16 @@ RUNTIME_ERROR_CODE: int = {"gfortran": 2, "ifx": 29}[COMPILER]
 # Exit code if the memory is not sufficient.
 ALLOCATION_ERROR_CODE: int = {"gfortran": 1, "ifx": 41}[COMPILER]
 
+# Exit code after abort. Windows has no signals that end another program or that a shell reports.
+IS_WINDOWS: bool = os.name == "nt"
+ABORT_CODE: int = 3 if IS_WINDOWS else 134
+
+# Name of a directory with blanks and special characters. Windows does not allow quotation marks.
+UNUSUAL_NAME: str = "it's $HOME (a) &  b" if IS_WINDOWS else "it's $HOME \"a\"  b"
+
+# Command that succeeds if the current directory contains files of a run.
+FIND_FILES_OF_A_RUN: str = "dir /b fortest-* > nul 2>&1" if IS_WINDOWS else "ls -d fortest-* > /dev/null 2>&1"
+
 # Upper limit for one compilation or execution.
 COMMAND_TIMEOUT_SECONDS: int = 120
 
@@ -199,9 +209,9 @@ CASES: list[Case] = [
          options=f'{ERROR_STOP}, error_stop_message="missing/file"'),
     Case("expected_stop_is_segmentation_fault", ["call cause_segmentation_fault()"], "ERROR", code="any",
          options=ERROR_STOP),
-    Case("expected_stop_is_abort", ["call raise_signal(6_c_int)"], "ERROR", code=134, options=ERROR_STOP),
-    Case("expected_code_is_abort", ["call raise_signal(6_c_int)"], "ERROR", code=134,
-         options=f"{ERROR_STOP}, error_stop_code=134"),
+    Case("expected_stop_is_abort", ["call raise_signal(6_c_int)"], "ERROR", code=ABORT_CODE, options=ERROR_STOP),
+    Case("expected_code_is_abort", ["call raise_signal(6_c_int)"], "ERROR", code=ABORT_CODE,
+         options=f"{ERROR_STOP}, error_stop_code={ABORT_CODE}"),
     Case("expected_stop_is_termination", ["call raise_signal(15_c_int)"], "ERROR", code="any", options=ERROR_STOP),
     Case("expected_stop_is_allocation", ["call allocate_too_much()"], "ERROR", code="any", options=ERROR_STOP),
     Case("expected_code_is_allocation", ["call allocate_too_much()"], "ERROR", code="any",
@@ -318,6 +328,13 @@ CASES: list[Case] = [
     Case("final_third", ["stop"], "ERROR", code=0),
 ]
 
+# On Windows, these signals do not exist, or end a program like error stop with exit code 3.
+if IS_WINDOWS:
+    CASES = [
+        case for case in CASES
+        if case.name not in ("killed", "expected_stop_is_termination", "expected_stop_is_kill")
+    ]
+
 # Names of the tests in the report. One more module has a test with the same name.
 OTHER_MODULE_CASES: list[Case] = [
     Case("all_pass", [FAILING, PASSING, PASSING, PASSING], "FAIL", 4, 1),
@@ -355,7 +372,7 @@ SAMPLES: dict[str, list[Case]] = {
     "failure_at_exit": [Case("one", ["call fail_at_exit()", PASSING], "")],
     # RUN-13 No file of the run is in the current directory.
     "other_directory": [
-        Case("one", ['call execute_command_line("ls -d fortest-* > /dev/null 2>&1", exitstat=unit)',
+        Case("one", [f'call execute_command_line("{FIND_FILES_OF_A_RUN}", exitstat=unit)',
                      'call assert_true(unit /= 0, "nothing in the current directory")'], "PASS", 1),
     ],
     "empty": [],
@@ -838,6 +855,7 @@ def test_shown_results(full_run: Run) -> None:
     assert "disk is full" in full_run.error_output
 
 
+@pytest.mark.skipif(IS_WINDOWS, reason="needs a signal that Windows does not have")
 def test_name_is_shown_before_execution(executable: Path, tmp_path: Path) -> None:
     """
     RUN-12 The name is shown, although the test is killed without flushing its output.
@@ -882,7 +900,9 @@ def test_list(executable: Path, tmp_path: Path) -> None:
     ["--filter", "--list"], ["--filter", "a", "--filter", "b"],
     ["--filter", "no such test"], ["--filter", "test_all_pass "],
     ["--report", "missing/report.tsv"], ["--report", ""], ["--report", "."],
-    ["--work-directory", "missing"],
+    pytest.param(["--work-directory", "missing"], marks=pytest.mark.xfail(
+        IS_WINDOWS, strict=True, reason="mkdir of Windows also creates the missing directory"
+    )),
 ], ids=" ".join)
 def test_wrong_arguments(executable: Path, tmp_path: Path, arguments: list[str]) -> None:
     """
@@ -926,6 +946,8 @@ def test_damaged_records(executable: Path, tmp_path: Path, sample: str, reason: 
     """
     RUN-1, RUN-14 Missing or damaged records give exit code 2 and no report.
     """
+    if IS_WINDOWS and any("run_shell" in statement for case in SAMPLES[sample] for statement in case.body):
+        pytest.skip("the test needs a POSIX shell")
     (tmp_path / "report.tsv").write_text("previous\n")
     run = execute(executable, tmp_path, sample=sample)
 
@@ -944,7 +966,8 @@ def test_child_is_not_started(executable: Path, tmp_path: Path) -> None:
     run = execute(executable, tmp_path, shown_path="/missing/program")
 
     assert run.exit_code == 2
-    assert "could not be started" in run.error_output
+    # The shell of Windows reports this only by an ordinary exit code.
+    assert ("before its first test" if IS_WINDOWS else "could not be started") in run.error_output
     assert run.report is None
     assert list_temporary_files(tmp_path) == []
 
@@ -994,7 +1017,7 @@ def test_work_directory(executable: Path, tmp_path: Path) -> None:
     """
     current: Path = tmp_path / "current"
     current.mkdir()
-    other: Path = tmp_path / "it's $HOME \"other\""
+    other: Path = tmp_path / UNUSUAL_NAME
     other.mkdir()
 
     # The test itself looks for files in the current directory. It fails without the option.
@@ -1008,8 +1031,8 @@ def test_work_directory(executable: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    hasattr(os, "geteuid") and os.geteuid() == 0,
-    reason="root can write in a directory without write permission",
+    IS_WINDOWS or os.geteuid() == 0,
+    reason="the permissions of the directory have no effect",
 )
 def test_unwritable_directory(executable: Path, tmp_path: Path) -> None:
     """
@@ -1032,7 +1055,7 @@ def test_unusual_path(executable: Path, tmp_path: Path) -> None:
     """
     RUN-10 The path of the executable contains blanks and special characters.
     """
-    directory: Path = tmp_path / "it's $HOME \"a\"  b"
+    directory: Path = tmp_path / UNUSUAL_NAME
     directory.mkdir()
     copy: Path = directory / "my sample.exe"
     shutil.copy2(executable, copy)
