@@ -377,7 +377,7 @@ Running test_module_sample.test_multiply_real
 [FAIL] multiply_real(0.0, 100.0) should return 0.0
        expected = 1.00000000E+00 vs actual = 0.00000000E+00
 Running test_module_sample.test_error_stop_divide_integer_zero_division
-ERROR STOP Zero division error.
+ERROR STOP Zero division
 
 Results
 [PASS] test_module_sample.test_add_integers: Test of add_integers.
