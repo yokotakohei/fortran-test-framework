@@ -1,6 +1,6 @@
 # Change log
 
-## 0.2.0 (Unreleased)
+## 0.2.0 (2026-12-30)
 
 **Tests that succeeded with version 0.1.0 may fail with this version.** In most cases, this shows a failure that was overlooked before.
 

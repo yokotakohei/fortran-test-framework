@@ -369,6 +369,7 @@ Failures that may be overlooked:
 - If the main program is started directly with `--no-isolation`, all tests run in one process, and a test that calls `stop` ends it with exit code 0. This looks like a success. `fortest --no-isolation` reports it with exit code 2.
 - Add `code` or `message` to `!@error_stop`. Without them, a stop for another reason than the intended one also passes. `message` must not contain `ERROR STOP`, because this text comes from the compiler, and is not compared.
 - `code` alone cannot distinguish `error stop` from another termination that has the same exit code and writes nothing to the standard error.
+- On Windows, a program that is ended by a signal such as `SIGTERM` has the exit code 3, and cannot be distinguished from `error stop 3`. An `error_stop` test without `message` may therefore pass. `code=3` does not prevent this.
 
 Restrictions:
 
