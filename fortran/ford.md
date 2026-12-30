@@ -37,7 +37,7 @@ fortest-assertions provides a comprehensive set of assertion functions for Fortr
 - Real assertions with tolerance
 - Logical assertions
 - Character assertions  
-- Array assertions for all numeric types
+- Array assertions for all of these types
 
 ## Installation
 
@@ -49,7 +49,7 @@ include(FetchContent)
 FetchContent_Declare(
     fortest-assertions
     GIT_REPOSITORY https://github.com/yokotakohei/fortran-test-framework.git
-    GIT_TAG main
+    GIT_TAG v0.2.0
     SOURCE_SUBDIR fortran
 )
 FetchContent_MakeAvailable(fortest-assertions)
@@ -60,8 +60,8 @@ target_link_libraries(your_target PRIVATE fortest::assertions)
 ### Using FPM
 
 ```toml
-[dependencies]
-fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", path = "fortran" }
+[dev-dependencies]
+fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.2.0" }
 ```
 
 ## Usage

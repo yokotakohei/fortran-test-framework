@@ -52,3 +52,21 @@ These cases must be executed with a main program that is written by hand, and on
 - The command must be tested with the real fpm and CMake, not with replacements. fpm must be tested with an old and a new version, because the command reads its output.
 - For every way in which something else than the tests of the directory could be built or run, there must be a test that requires a nonzero exit code: a failed build with an executable of a previous build, a main program of another directory, or a registration in CTest that does not run the tests.
 - After a timeout and an interruption, the tests must look for remaining processes and files.
+- The tests must not use real devices. Special files are links and named pipes in a temporary directory, because a defect could delete a device if the tests run as root.
+
+## Examples and README
+
+- The projects in `examples` must be built and run by `fortest`, and by their build systems alone. They download a published version of the library, so the tests use copies that refer to the library of the checkout.
+- All files and commands of the README must be executed, and the outputs that it shows must be compared with the real ones.
+
+## Running the tests
+
+The tests need gfortran or ifx, fpm, CMake, and the Python packages `pytest` and `setuptools`. On Windows, they also need Ninja. The compiler is chosen with the environment variable `FC`.
+
+```bash
+pip install pytest setuptools -e fortest/
+cd fortest
+python -m pytest -rsx
+```
+
+The environment variable `NO_COLOR` must not be set, because some tests examine the colors.

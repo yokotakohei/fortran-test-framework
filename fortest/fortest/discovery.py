@@ -743,11 +743,18 @@ def _examine_subdirectories(directory: Path, build_directory: Path | None, disco
         )
 
     # os.walk does not follow symbolic links. The names are sorted to give a fixed order.
+    # The build systems place copies of the test files of dependencies in their directories,
+    # which are recognized by CMakeCache.txt and by the manifest of fpm next to "build".
     omitted: Path | None = build_directory.resolve() if build_directory is not None else None
     for parent, directories, names in os.walk(directory, onerror=report):
         path = Path(parent)
+        if path != directory and "CMakeCache.txt" in names:
+            directories.clear()
+            continue
         directories[:] = sorted(
-            name for name in directories if not name.startswith(".") and (path / name).resolve() != omitted
+            name for name in directories
+            if not name.startswith(".") and (path / name).resolve() != omitted
+            and not (name == "build" and "fpm.toml" in names)
         )
         if path == directory:
             continue

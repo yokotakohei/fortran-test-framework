@@ -84,6 +84,29 @@ def test_target_files(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize("parent", ["", "part"])
+def test_build_directories(tmp_path: Path, parent: str) -> None:
+    """
+    DISCOVER-16 Directories of the build systems are not examined, at any depth.
+    """
+    write = in_module("subroutine test_x\nend")
+    (tmp_path / "test_a.f90").write_text(write)
+    project: Path = tmp_path / parent
+    for directory in ["build/dependencies/library/test", "other/test", "source/build"]:
+        (project / directory).mkdir(parents=True)
+        (project / directory / "test_b.f90").write_text(write)
+
+    # Without the files of the build systems, the names of the directories mean nothing.
+    assert len(discover_tests(tmp_path).warnings) == 3
+
+    # CMake marks its directory, and fpm uses the directory next to its manifest.
+    (project / "other" / "CMakeCache.txt").write_text("")
+    (project / "fpm.toml").write_text("")
+    discovery = discover_tests(tmp_path)
+    assert names(discovery) == ["test_m.test_x"]
+    check_problem(discovery.warnings, None, "subdirectory", str(Path("source", "build", "test_b.f90")))
+
+
 @pytest.mark.parametrize("name", [
     "test_a.F90", "Test_a.f90", "TEST_A.f90", "Module_Test_a.f90",
     "test_a.f95", "test_a.f03", "test_a.f08", "test_a.f18", "test_a.f", "test_a.for", "test_a.FTN",
