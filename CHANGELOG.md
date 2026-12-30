@@ -1,6 +1,6 @@
 # Change log
 
-## 0.3.0 (Unreleased)
+## 0.3.0 (2026-12-30)
 
 Tests that were written for version 0.2.0 need no changes, and have the same results.
 

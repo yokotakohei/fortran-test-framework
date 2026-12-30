@@ -199,6 +199,8 @@ The directory [`examples`](examples) has the same tests as a project for fpm, fo
 - Do not write `private` in test modules, because the main program must be able to call the tests. If you need it, add `public :: test_name` for each test.
 - Do not use lines of the preprocessor (`#if`) in test files. They are an error.
 - The names of test modules must not start with `fortest_`.
+- Tests normally run one after another in the same process. A new process is started for each `error_stop` test, and for the remaining tests after a test that ended the process.
+- Module variables, open files, and the connections of units, such as a redirected standard error, therefore remain for the next test. Initialize what a test needs at its start.
 
 ### Assertions
 
