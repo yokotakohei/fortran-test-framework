@@ -357,15 +357,15 @@ SAMPLES: dict[str, list[Case]] = {
     "records_unreadable": [
         Case("one", ["call run_shell(\"echo unknown >> $f\")", PASSING], ""),
     ],
-    # The failure of the first test disappears.
+    # The failure of the first test disappears. sed of macOS needs a suffix for the original file.
     "failure_lost": [
         Case("one", [FAILING, PASSING], ""),
-        Case("two", ["call run_shell(\"sed -i '/^failure/d' $f\")", PASSING], ""),
+        Case("two", ["call run_shell(\"sed -i.old '/^failure/d' $f && rm $f.old\")", PASSING], ""),
     ],
     # The whole first test disappears.
     "test_lost": [
         Case("one", [FAILING], ""),
-        Case("two", ["call run_shell(\"sed -i '/^start 1$/d;/^failure/d;/^end 1 /d' $f\")",
+        Case("two", ["call run_shell(\"sed -i.old '/^start 1$/d;/^failure/d;/^end 1 /d' $f && rm $f.old\")",
                      PASSING], ""),
     ],
     # The child fails after the end of its last test.

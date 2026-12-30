@@ -121,7 +121,7 @@ def test_file_for_version_0_1_0(tmp_path: Path) -> None:
     """
     COMPAT-3 The unchanged test file of version 0.1.0 runs, and only its two wrong tests fail.
     """
-    # The file is not regenerated from the examples, which have changed since that version.
+    # The file is an exact copy of the one with the tag v0.1.0.
     (tmp_path / "test").mkdir()
     shutil.copy(PYTHON_ROOT / "tests" / "version_0_1_0" / "test_module_sample.f90", tmp_path / "test")
     shutil.copytree(EXAMPLES / "fpm" / "src", tmp_path / "src")

@@ -54,6 +54,7 @@ jobs:
 
       - name: Check the compiler version
         run: |
+          echo "::notice::$(gfortran --version | head -n 1); $(fpm --version | head -n 1); $(cmake --version | head -n 1)"
           gfortran --version | head -n 1 | grep -F " ${{ matrix.gfortran }}."
           fpm --version | head -n 1 | grep -F " ${{ matrix.fpm }},"
 
@@ -92,10 +93,8 @@ jobs:
 
       - name: Show the versions
         run: |
-          gfortran --version
-          fpm --version
-          cmake --version
           ninja --version
+          echo "::notice::$(gfortran --version | head -n 1); $(fpm --version | head -n 1); $(cmake --version | head -n 1)"
 
       - name: Run the tests
         working-directory: fortest
@@ -133,9 +132,7 @@ jobs:
 
       - name: Show the versions
         run: |
-          gfortran --version
-          fpm --version
-          cmake --version
+          echo "::notice::$(gfortran --version | head -n 1); $(fpm --version | head -n 1); $(cmake --version | head -n 1); $(sw_vers -productVersion)"
 
       - name: Run the tests
         working-directory: fortest
