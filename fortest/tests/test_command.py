@@ -452,6 +452,66 @@ def test_wrong_arguments(tmp_path: Path, build_system: str, arguments: list[str]
     assert (tmp_path / "r.tsv").read_text() == "previous\n"
 
 
+def create_special_file(path: Path, kind: str) -> None:
+    """
+    Create something that is not a regular file. Links refer to things next to the path.
+    """
+    target: Path = path.with_name("target")
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "pipe":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("named pipes need a POSIX system")
+        os.mkfifo(path)
+    else:
+        if kind == "link_to_file":
+            target.write_text("content\n")
+        elif kind == "link_to_directory":
+            target.mkdir()
+        try:
+            path.symlink_to(target, target_is_directory=kind == "link_to_directory")
+        except OSError:
+            pytest.skip("symbolic links are not available")
+
+
+@pytest.mark.parametrize("options", [[], ["--list"]], ids=["run", "list"])
+@pytest.mark.parametrize("kind", ["directory", "pipe", "link_to_file", "link_to_directory", "broken_link"])
+def test_report_that_is_no_regular_file(tmp_path: Path, kind: str, options: list[str]) -> None:
+    """
+    COMMAND-8 Nothing but a regular file is replaced by the report, and nothing is written.
+    """
+    # The check precedes the build, so the project need not be complete.
+    write_tests(tmp_path / "test", PASSING)
+    (tmp_path / "fpm.toml").write_text(FPM_MANIFEST)
+    path: Path = tmp_path / "report.tsv"
+    create_special_file(path, kind)
+    before = path.lstat()
+    result = run_fortest(tmp_path, "--report", "report.tsv", *options)
+    assert result.exit_code == 2
+    assert "report.tsv is not a regular file" in result.output
+    assert not (tmp_path / "test" / "fortest_main.f90").exists()
+
+    # The path and the target of the link are unchanged.
+    after = path.lstat()
+    assert (after.st_mode, after.st_ino) == (before.st_mode, before.st_ino)
+    if kind == "link_to_file":
+        assert (tmp_path / "target").read_text() == "content\n"
+
+
+@pytest.mark.parametrize("path", ["file/report.tsv", "missing/report.tsv"])
+def test_report_in_a_wrong_directory(tmp_path: Path, path: str) -> None:
+    """
+    COMMAND-8 A path that cannot exist is explained, and is not a success.
+    """
+    project = create_fpm_project(tmp_path / "project")
+    (project / "file").write_text("content\n")
+    result = run_fortest(project, "--report", path)
+    assert result.exit_code == 2
+    assert "report" in result.output
+    assert "Traceback" not in result.output
+    assert (project / "file").read_text() == "content\n"
+
+
 def test_directory_named_generate(tmp_path: Path) -> None:
     """
     COMMAND-9 A directory "generate" is selected only by "./generate".
@@ -729,12 +789,13 @@ def test_commands_with_cmake(tmp_path: Path) -> None:
        'add_test(NAME other COMMAND "${CMAKE_COMMAND}" -E echo text)', name)
       for name, value in [("DISABLED", "TRUE"), ("WILL_FAIL", "TRUE"), ("SKIP_RETURN_CODE", "1"),
                           ("PASS_REGULAR_EXPRESSION", "Results"), ("SKIP_REGULAR_EXPRESSION", "Results")]],
+    *[(f"{ADD_TEST[:-1]} {argument})", argument) for argument in ["--list", "--no-isolation"]],
     ("add_test(NAME part COMMAND fortest_main --filter test_passing)", "which file is built"),
     ("add_executable(other test/unit/test_unit.f90 test/unit/fortest_main.f90)\n"
      "set_target_properties(other PROPERTIES OUTPUT_NAME fortest_main RUNTIME_OUTPUT_DIRECTORY other)\n"
      "target_link_libraries(other PRIVATE assertions)\nadd_test(NAME other COMMAND other)", "which file is built"),
-], ids=["none", "other", "similar", "disabled", "will_fail", "skip_code", "pass_text", "skip_text", "part",
-        "other_main"])
+], ids=["none", "other", "similar", "disabled", "will_fail", "skip_code", "pass_text", "skip_text", "list",
+        "no_isolation", "part", "other_main"])
 def test_wrong_registration_with_cmake(tmp_path: Path, tests: str, text: str) -> None:
     """
     COMMAND-10, COMMAND-11 A project whose CTest does not run the tests is an error.
@@ -746,6 +807,16 @@ def test_wrong_registration_with_cmake(tmp_path: Path, tests: str, text: str) ->
     assert result.exit_code == 2
     assert text in result.output
     assert "tests passed" not in result.output
+
+
+def test_other_registration_with_cmake(tmp_path: Path) -> None:
+    """
+    COMMAND-10 A test that only lists the names does not matter if another one runs the tests.
+    """
+    project = create_cmake_project(
+        tmp_path, PASSING, f"add_test(NAME names COMMAND fortest_main --list)\n{ADD_TEST}"
+    )
+    assert run_fortest(project).exit_code == 0
 
 
 def test_settings_of_ctest(tmp_path: Path) -> None:
