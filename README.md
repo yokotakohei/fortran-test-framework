@@ -378,6 +378,7 @@ Restrictions:
 - If CTest stops the main program after a timeout, a directory `fortest-*` remains in the working directory of the test. It can be deleted when no tests are running.
 - If `fortest` itself is killed (`SIGKILL`), the processes of the tests and their temporary directory remain.
 - With CMake, set environment variables for the test with the property `ENVIRONMENT`. `ENVIRONMENT_MODIFICATION` is ignored when `fortest` checks the main program before the run. If the program cannot start without these variables, the exit code is 2.
+- On Windows, the paths of the project must not contain characters outside the code page of the system, such as Japanese characters on an English system.
 - Generators of CMake with several configurations, such as Visual Studio, Xcode, and Ninja Multi-Config, are not supported.
 
 fortest has been tested with:
@@ -386,6 +387,7 @@ fortest has been tested with:
 |---|---|---|---|---|
 | Ubuntu 24.04 | gfortran 13, gfortran 14, ifx 2026.3 | 0.9.0, 0.14.0 | 3.28 | 3.12 |
 | Windows 11 | gfortran 12.2 | 0.10.1 | 4.4 (with Ninja) | 3.12 |
+| Windows Server 2025 | gfortran 15.2 | 0.14.0 | 3.31 (with Ninja) | 3.12 |
 
 Not tested: other compilers, ifx on Windows, and shared libraries built by fpm.
 

@@ -29,8 +29,22 @@ from projects import (
 from fortest import __version__
 from fortest.build import BuildError, find_executable
 
-# Name of a directory with blanks and characters that are not ASCII.
-UNUSUAL_NAME: str = "it's a テスト"
+
+def choose_unusual_name() -> str:
+    """
+    Choose a name of a directory with blanks and characters that are not ASCII.
+    """
+    # Fortran programs on Windows can only open paths in the code page of the system.
+    name: str = "it's a テスト"
+    if os.name == "nt":
+        try:
+            name.encode("mbcs")
+        except UnicodeEncodeError:
+            return "it's a tést"
+    return name
+
+
+UNUSUAL_NAME: str = choose_unusual_name()
 
 # Text of the main program after all tests have been run.
 RESULTS: str = "Results"
