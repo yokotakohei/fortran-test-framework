@@ -613,7 +613,7 @@ def executable(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPath
     result: Path = directory / "sample.exe"
     completed = subprocess.run(
         [COMPILER, *request.param, *map(str, LIBRARY_SOURCES), str(source), "-o", str(result)],
-        cwd=directory, capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=COMMAND_TIMEOUT_SECONDS,
+        cwd=directory, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=COMMAND_TIMEOUT_SECONDS,
     )
     if completed.returncode != 0:
         raise RuntimeError(f"The program was not built:\n{completed.stdout}{completed.stderr}")
@@ -665,7 +665,7 @@ def execute(
     completed = subprocess.run(
         [shown_path or str(executable), *arguments, *report_arguments],
         executable=str(executable), cwd=directory, env=variables,
-        capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=COMMAND_TIMEOUT_SECONDS,
+        capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=COMMAND_TIMEOUT_SECONDS,
     )
 
     # Read the report. Every line must have all columns.
@@ -1099,7 +1099,7 @@ def test_library_has_no_warnings(tmp_path: Path, flags: list[str]) -> None:
     """
     completed = subprocess.run(
         [COMPILER, *flags, "-c", *map(str, LIBRARY_SOURCES)],
-        cwd=tmp_path, capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=COMMAND_TIMEOUT_SECONDS,
+        cwd=tmp_path, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=COMMAND_TIMEOUT_SECONDS,
     )
 
     # Any output is a warning or an error.

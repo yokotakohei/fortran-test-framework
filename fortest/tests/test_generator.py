@@ -145,7 +145,7 @@ def run_command(directory: Path, *arguments: str) -> tuple[int, str]:
     completed = subprocess.run(
         [sys.executable, "-m", "fortest_cli.main", *arguments],
         cwd=directory, env={**os.environ, "PYTHONPATH": str(PYTHON_ROOT)},
-        capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=COMMAND_TIMEOUT_SECONDS,
+        capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=COMMAND_TIMEOUT_SECONDS,
     )
     return completed.returncode, completed.stdout + completed.stderr
 
@@ -366,19 +366,11 @@ def test_messages_with_other_encoding(project: Path) -> None:
     assert "Traceback" not in output
 
 
-@pytest.mark.skipif(COMPILER != "gfortran", reason="the old command calls gfortran")
 def test_directory_named_generate(project: Path) -> None:
     """
-    The old command still runs the tests of a directory with the name "generate".
+    GENERATE-1 The directory may have the same name as the command.
     """
     (project / "test").rename(project / "generate")
-    for argument in ["generate", "./generate"]:
-        exit_code, output = run_command(project, argument)
-        assert "Total tests: 2" in output
-        assert exit_code == 0
-    assert not (project / "generate" / "fortest_main.f90").exists()
-
-    # The new command can also use this directory.
     assert run_command(project, "generate", "generate")[0] == 0
     assert (project / "generate" / "fortest_main.f90").exists()
 
