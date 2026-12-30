@@ -120,20 +120,31 @@ RESULT-10 depends on the output of the compiler's runtime library, so a runtime 
 The arguments of `assert_equal` and `assert_array_equal` must have the names and the order `actual, expected, test_name, tol, rtol`. `tol` and `rtol` are optional, and exist only for real and complex numbers.
 
 - **ASSERT-1** `assert_equal` must compare scalars of `int8`, `int16`, `int32`, `int64`, `real32`, `real64`, `complex(real32)`, `complex(real64)`, `logical`, and `character`.
-- **ASSERT-2** `assert_array_equal` must compare one-dimensional arrays of the same types as ASSERT-1.
-- **ASSERT-3** Arrays of different sizes must be a failure, and both sizes must be shown. Two arrays of size 0 must be a success.
+- **ASSERT-2** `assert_array_equal` must compare arrays of one to seven dimensions of the same types as ASSERT-1. Both arrays must have the same number of dimensions. Otherwise, the call must be a compile-time error.
+- **ASSERT-3** Arrays of different shapes must be a failure, and both shapes must be shown. This also applies if the numbers of elements are equal, such as 2×3 and 3×2, or 0×3 and 3×0. Two arrays of size 0 with the same shape must be a success.
 - **ASSERT-4** Real numbers must be regarded as equal if `abs(actual - expected) <= max(tol, rtol * abs(expected))`. Equality is included, so that identical values are equal with `tol=0`.
 - **ASSERT-5** If both `tol` and `rtol` are omitted, the absolute tolerance must be 1e-6 for `real32` and 1e-12 for `real64`. If only `rtol` is specified, `tol` must be 0.
 - **ASSERT-6** If one or both values are NaN, the assertion must fail. The same applies to arrays and complex numbers.
 - **ASSERT-7** Infinities of the same sign must be regarded as equal, although their difference is NaN. An infinity and a finite value must be a failure, regardless of the tolerance.
 - **ASSERT-8** For complex numbers, ASSERT-4 must be applied to the real part and the imaginary part separately.
 - **ASSERT-9** Strings must be compared including their lengths. A difference in trailing blanks must be a failure, and quotation marks and lengths must be shown so that the difference in blanks is visible.
-- **ASSERT-10** If arrays are not equal, the index and the values of the first mismatch and the number of mismatches must be shown.
+- **ASSERT-10** If arrays are not equal, the index and the values of the first mismatch and the number of mismatches must be shown. The index must have one subscript for each dimension. The first mismatch is the first one in array element order, in which the leftmost subscript changes fastest. The subscripts must be counted from 1, regardless of the lower bounds of the arrays.
 - **ASSERT-11** Real numbers must be shown with enough digits to distinguish the values.
 - **ASSERT-12** `assert_nan(actual, test_name)` must succeed only for NaN. It must accept `real32` and `real64` scalars.
 - **ASSERT-13** `assert_true(condition, test_name)` must succeed only if the condition is true, and `assert_false(condition, test_name)` only if it is false. A failure must show the expected and the actual logical value.
-- **ASSERT-14** A negative, NaN, or infinite `tol` or `rtol` must make the assertion fail, and this reason must be shown. Only this reason must be shown, and the values and the sizes of arrays must not be compared.
+- **ASSERT-14** A negative, NaN, or infinite `tol` or `rtol` must make the assertion fail, and this reason must be shown. Only this reason must be shown, and the values and the shapes of arrays must not be compared.
 - **ASSERT-15** If an assertion has failed, `print_summary` must end the program with exit code 1 after showing the counts. With the argument `stop_on_failure=.false.`, it must return instead.
+- **ASSERT-16** One call must count as one assertion, regardless of the size of the arrays.
+- **ASSERT-17** Large arrays, including sections that are not contiguous, must be compared without exhausting a stack of the default size.
+
+The failures of `assert_array_equal` must be shown as follows.
+
+```text
+Arrays differ at index 5: expected = ...                          one dimension
+Arrays differ at index (7, 5): expected = ...                     two or more dimensions
+Array sizes differ: expected = 2 vs actual = 3                    one dimension
+Array shapes differ: expected = (3, 2) vs actual = (2, 3)         two or more dimensions
+```
 
 ## Generation (GENERATE)
 

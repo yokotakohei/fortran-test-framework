@@ -121,6 +121,18 @@ def test_example_of_features(tmp_path: Path) -> None:
     }
 
 
+def test_example_with_matrix(tmp_path: Path) -> None:
+    """
+    The output of the example with a two-dimensional array is the real one.
+    """
+    project: Path = create_project(tmp_path, "fpm.toml", "test/test_matrix.f90")
+    use_local_library(project)
+    output: str = get_test_output(
+        *get_command("--filter", "test_matrix."), directory=project, exit_code=1
+    )
+    assert output.startswith(OUTPUTS[2] + "\nResults\n")
+
+
 def test_version() -> None:
     """
     All commands and files of the README use the version of this checkout.
