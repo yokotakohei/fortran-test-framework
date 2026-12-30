@@ -1,54 +1,48 @@
-# Makefile for fortest example with Make build system
-# 
-# This example demonstrates how fortest can work with Make-based projects.
-# The fortest command will detect this Makefile and use it to build dependencies.
-# Note: Unlike CMake, this Makefile only builds the libraries/modules.
-# The fortest tool will generate and compile test executables automatically.
+# Example of a project that builds the tests of fortest with its own rules.
+#
+# test/fortest_main.f90 is written by "fortest generate test/". Run this command again after
+# adding, renaming, or removing a test. "make test" itself does not need Python.
 
-# Compiler
 FC = gfortran
-FFLAGS = -Wall -std=f2008 -J$(MOD_DIR)
+FFLAGS = -Wall -std=f2008
 
-# Directories
-SRC_DIR = src
-TEST_DIR = test
+# Option for the directory of the module files. It is -module for ifx.
+MODULE_FLAG = -J
+
+# Sources of the Fortran library of fortest.
+FORTEST_DIR = ../../fortran/src
+
 BUILD_DIR = build
-MOD_DIR = $(BUILD_DIR)
+TEST_PROGRAM = $(BUILD_DIR)/fortest_main
 
-# Source files
-SRC_FILES = $(SRC_DIR)/module_sample.f90
+# Objects in the order of their dependencies.
+FORTEST_OBJECTS = $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,comparison ansi state assertions runner)
+OBJECTS = $(BUILD_DIR)/module_sample.o $(FORTEST_OBJECTS) \
+	$(BUILD_DIR)/test_module_sample.o $(BUILD_DIR)/fortest_main.o
 
-# Object files
-SRC_OBJS = $(BUILD_DIR)/module_sample.o
+.PHONY: all test clean
 
-# fortest-assertions location
-FORTEST_SRC = ../../fortran/src/module_fortest_assertions.f90
-FORTEST_OBJ = $(BUILD_DIR)/module_fortest_assertions.o
+all: $(TEST_PROGRAM)
 
-# Library
-LIB = $(BUILD_DIR)/libsample.a
+test: $(TEST_PROGRAM)
+	./$(TEST_PROGRAM)
 
-.PHONY: all clean test
+$(TEST_PROGRAM): $(OBJECTS)
+	$(FC) $(FFLAGS) -o $@ $(OBJECTS)
 
-all: $(BUILD_DIR) $(LIB)
+# Compile a source from any of the three directories.
+vpath %.f90 src test $(FORTEST_DIR)
+$(BUILD_DIR)/%.o: %.f90 | $(BUILD_DIR)
+	$(FC) $(FFLAGS) $(MODULE_FLAG) $(BUILD_DIR) -c $< -o $@
 
 $(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
+	mkdir -p $@
 
-# Build fortest assertions module
-$(FORTEST_OBJ): $(FORTEST_SRC) | $(BUILD_DIR)
-	$(FC) $(FFLAGS) -c $< -o $@
-
-# Build source module
-$(SRC_OBJS): $(SRC_FILES) | $(BUILD_DIR)
-	$(FC) $(FFLAGS) -c $< -o $@
-
-# Create static library
-$(LIB): $(SRC_OBJS) $(FORTEST_OBJ)
-	ar rcs $@ $^
-
-test: all
-	@echo "Build complete. Run tests with: fortest $(TEST_DIR)/"
+# A file is compiled after the modules that it uses.
+$(BUILD_DIR)/module_fortest_assertions.o: $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,comparison ansi state)
+$(BUILD_DIR)/module_fortest_runner.o: $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,ansi state)
+$(BUILD_DIR)/test_module_sample.o: $(BUILD_DIR)/module_sample.o $(BUILD_DIR)/module_fortest_assertions.o
+$(BUILD_DIR)/fortest_main.o: $(BUILD_DIR)/test_module_sample.o $(BUILD_DIR)/module_fortest_runner.o
 
 clean:
 	rm -rf $(BUILD_DIR)

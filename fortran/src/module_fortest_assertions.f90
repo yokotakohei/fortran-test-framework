@@ -1,6 +1,12 @@
-!> Assertion module providing basic assertion functions.
+!> Assertions for tests.
+!>
+!> Every assertion shows its name and whether it passed, and is counted.
+!> A failed assertion also shows the reason, and the test continues.
 module fortest_assertions
-    use, intrinsic :: iso_fortran_env
+    use, intrinsic :: iso_fortran_env, only : int8, int16, int32, int64, real32, real64
+    use fortest_ansi, only : color_green, color_red, color_reset
+    use fortest_comparison, only : is_close, is_nan, is_same_string, is_valid_tolerance, to_string
+    use fortest_state, only : get_failed_count, get_passed_count, record_assertion, request_skip, reset_state
     implicit none
     private
 
@@ -8,837 +14,897 @@ module fortest_assertions
     public :: assert_array_equal
     public :: assert_true
     public :: assert_false
+    public :: assert_nan
     public :: print_summary
     public :: reset_stats
+    public :: skip_test
 
-    ! ANSI color codes.
-    !> Red.
-    character(len=*), parameter :: color_red = achar(27)//"[31m"
-    !> Green.
-    character(len=*), parameter :: color_green = achar(27)//"[32m"
-    !> Yellow.
-    character(len=*), parameter :: color_yellow = achar(27)//"[33m"
-    character(len=*), parameter :: color_reset = achar(27)//"[0m"
+    !> Label of a passed assertion.
+    character(len=*), parameter :: label_pass = "[PASS] "
+    !> Label of a failed assertion.
+    character(len=*), parameter :: label_fail = "[FAIL] "
+    !> Indentation of the reason of a failure.
+    character(len=*), parameter :: indentation = repeat(" ", 7)
+    !> Line around the summary.
+    character(len=*), parameter :: separation_line = repeat("=", 50)
 
-    ! Tags to report test results.
-    !> Expected values.
-    character(len=*), parameter :: msg_expected = "Expected: "
-    !> Actual values.
-    character(len=*), parameter :: msg_got = "Got: "
-    !> Total tests.
-    character(len=*), parameter :: msg_total = "Total tests: "
-    !> Versus separator.
-    character(len=*), parameter :: msg_vs = " vs "
-    !> Passed tests.
-    character(len=*), parameter :: msg_pass = "[PASS] "
-    !> Failed tests.
-    character(len=*), parameter :: msg_fail = "[FAIL] "
-    !> Indentation.
-    character(len=*), parameter :: msg_indent = repeat(" ", 7)
-    !> Separation line.
-    character(len=*), parameter :: msg_separation_line = repeat("=", 50)
-    
-    ! Error messages.
-    !> Error message for assert_true failure.
-    character(len=*), parameter :: msg_err_expected_true = "Expected TRUE, got FALSE"
-    !> Error message for assert_false failure.
-    character(len=*), parameter :: msg_err_expected_false = "Expected FALSE, got TRUE"
-    !> Error message for array size mismatch.
-    character(len=*), parameter :: msg_err_array_size = "Array sizes differ"
-    !> Error message prefix for array element mismatch.
-    character(len=*), parameter :: msg_err_array_differ = "Arrays differ at index"
-    
-    ! Format character for aligned output.
-    !> Format for count output.
-    character(len=*), parameter :: fmt_count = "(A,I0)"
-    !> Format for result output with color.
-    character(len=*), parameter :: fmt_test_result = "(*(A))"
-    !> Format for result summry output with color (4-digit right-aligned).
-    character(len=*), parameter :: fmt_result_summary = "(A,A,I4,A)"
-    
-    ! Test execution statistics.
-    !> The total number of tests.
-    integer(int32) :: test_count = 0
-    !> The total number of passed tests.
-    integer(int32) :: passed_count = 0
-    !> The total number of failed tests.
-    integer(int32) :: failed_count = 0
-    
+    !> Default absolute tolerance of real32.
+    real(real32), parameter :: default_tolerance_real32 = 1.0e-6_real32
+    !> Default absolute tolerance of real64.
+    real(real64), parameter :: default_tolerance_real64 = 1.0e-12_real64
+
+    !> Assert that two scalars are equal.
+    !>
+    !> Real numbers are equal if their difference is at most
+    !> max(tol, rtol * abs(expected)). NaN is equal to nothing, and infinity only to
+    !> infinity of the same sign. The parts of complex numbers are compared separately.
+    !> A tolerance that is negative, NaN, or infinite makes the assertion fail.
+    !> Strings are equal only if their lengths are equal, too.
     interface assert_equal
         module procedure assert_equal_int8
         module procedure assert_equal_int16
         module procedure assert_equal_int32
         module procedure assert_equal_int64
-        module procedure assert_equal_real
-        module procedure assert_equal_double
+        module procedure assert_equal_real32
+        module procedure assert_equal_real64
         module procedure assert_equal_complex32
         module procedure assert_equal_complex64
         module procedure assert_equal_logical
         module procedure assert_equal_character
     end interface
-    
+
+    !> Assert that two one-dimensional arrays are equal.
+    !>
+    !> The sizes must be equal, and the elements are compared as by assert_equal.
+    !> A failure shows the first mismatch, with an index counted from 1, and the
+    !> number of mismatches.
     interface assert_array_equal
         module procedure assert_array_equal_int8
         module procedure assert_array_equal_int16
         module procedure assert_array_equal_int32
         module procedure assert_array_equal_int64
-        module procedure assert_array_equal_real
-        module procedure assert_array_equal_double
+        module procedure assert_array_equal_real32
+        module procedure assert_array_equal_real64
         module procedure assert_array_equal_complex32
         module procedure assert_array_equal_complex64
+        module procedure assert_array_equal_logical
         module procedure assert_array_equal_character
+    end interface
+
+    !> Assert that a real number is NaN.
+    interface assert_nan
+        module procedure assert_nan_real32
+        module procedure assert_nan_real64
+    end interface
+
+    !> Determine the tolerances from the optional arguments, and check them.
+    interface get_tolerances
+        module procedure get_tolerances_real32
+        module procedure get_tolerances_real64
     end interface
 
 contains
 
-    !> Assert equality of int8 value.
+    !> Assert that two int8 integers are equal.
     subroutine assert_equal_int8(actual, expected, test_name)
         !> Actual value.
         integer(int8), intent(in) :: actual
         !> Expected value.
         integer(int8), intent(in) :: expected
-        !> Test name.
-        character(*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(actual == expected) then
-            call report_pass(test_name)
-        else
-            call report_fail_int8(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_int8
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+
+        ! Compare and record.
+        call report_comparison(actual == expected, test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of int16 value.
+    !> Assert that two int16 integers are equal.
     subroutine assert_equal_int16(actual, expected, test_name)
         !> Actual value.
         integer(int16), intent(in) :: actual
         !> Expected value.
         integer(int16), intent(in) :: expected
-        !> Test name.
-        character(*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(actual == expected) then
-            call report_pass(test_name)
-        else
-            call report_fail_int16(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_int16
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+
+        ! Compare and record.
+        call report_comparison(actual == expected, test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of int32 value.
+    !> Assert that two int32 integers are equal.
     subroutine assert_equal_int32(actual, expected, test_name)
         !> Actual value.
         integer(int32), intent(in) :: actual
         !> Expected value.
         integer(int32), intent(in) :: expected
-        !> Test name.
-        character(*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(actual == expected) then
-            call report_pass(test_name)
-        else
-            call report_fail_int32(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_int32
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+
+        ! Compare and record.
+        call report_comparison(actual == expected, test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of int64 value.
+    !> Assert that two int64 integers are equal.
     subroutine assert_equal_int64(actual, expected, test_name)
         !> Actual value.
         integer(int64), intent(in) :: actual
         !> Expected value.
         integer(int64), intent(in) :: expected
-        !> Test name.
-        character(*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(actual == expected) then
-            call report_pass(test_name)
-        else
-            call report_fail_int64(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_int64
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+
+        ! Compare and record.
+        call report_comparison(actual == expected, test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of real32 value.
-    !> Test passes if |actual - expected| < tol.
-    subroutine assert_equal_real(actual, expected, test_name, tol)
+    !> Assert that two real32 numbers are equal within the tolerances.
+    subroutine assert_equal_real32(actual, expected, test_name, tol, rtol)
         !> Actual value.
         real(real32), intent(in) :: actual
         !> Expected value.
         real(real32), intent(in) :: expected
-        !> Test name.
-        character(*), intent(in) :: test_name
-        !> Tolerance for comparison (default 1.0e-6)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Absolute tolerance (default: 1e-6, or 0 if only rtol is given).
         real(real32), intent(in), optional :: tol
-        real(real32) :: tolerance
-        real(real32), parameter :: tolerance_default = 1.0e-6
+        !> Tolerance relative to the expected value (default: 0).
+        real(real32), intent(in), optional :: rtol
+        real(real32) :: absolute
+        real(real32) :: relative
+        logical :: is_valid
 
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
 
-        if(abs(actual - expected) < tolerance) then
-            call report_pass(test_name)
-        else
-            call report_fail_real(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_real
+        ! Compare and record.
+        call report_comparison(is_close(actual, expected, absolute, relative), &
+            test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of real64 value.
-    !> Test passes if |actual - expected| < tol.
-    subroutine assert_equal_double(actual, expected, test_name, tol)
+    !> Assert that two real64 numbers are equal within the tolerances.
+    subroutine assert_equal_real64(actual, expected, test_name, tol, rtol)
         !> Actual value.
         real(real64), intent(in) :: actual
         !> Expected value.
         real(real64), intent(in) :: expected
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Tolerance for comparison (default 1.0d-12).
+        !> Absolute tolerance (default: 1e-12, or 0 if only rtol is given).
         real(real64), intent(in), optional :: tol
-        real(real64) :: tolerance
-        real(real64), parameter :: tolerance_default = 1.0d-12
-        
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
-        
-        if(abs(actual - expected) < tolerance) then
-            call report_pass(test_name)
-        else
-            call report_fail_double(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_double
+        !> Tolerance relative to the expected value (default: 0).
+        real(real64), intent(in), optional :: rtol
+        real(real64) :: absolute
+        real(real64) :: relative
+        logical :: is_valid
+
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
+
+        ! Compare and record.
+        call report_comparison(is_close(actual, expected, absolute, relative), &
+            test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of complex(real32) value.
-    !> Test passes if both real and imaginary parts satisfy |actual - expected| < tol.
-    subroutine assert_equal_complex32(actual, expected, test_name, tol)
+    !> Assert that two complex(real32) numbers are equal within the tolerances.
+    subroutine assert_equal_complex32(actual, expected, test_name, tol, rtol)
         !> Actual value.
         complex(real32), intent(in) :: actual
         !> Expected value.
         complex(real32), intent(in) :: expected
-        !> Test name.
-        character(*), intent(in) :: test_name
-        !> Tolerance for comparison (default 1.0e-6)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Absolute tolerance (default: 1e-6, or 0 if only rtol is given).
         real(real32), intent(in), optional :: tol
-        real(real32) :: tolerance
-        real(real32), parameter :: tolerance_default = 1.0e-6
+        !> Tolerance relative to the expected value (default: 0).
+        real(real32), intent(in), optional :: rtol
+        real(real32) :: absolute
+        real(real32) :: relative
+        logical :: is_valid
 
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
 
-        if(abs(real(actual) - real(expected)) < tolerance .and. &
-           abs(aimag(actual) - aimag(expected)) < tolerance) then
-            call report_pass(test_name)
-        else
-            call report_fail_complex32(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_complex32
+        ! Compare and record.
+        call report_comparison(is_close(actual, expected, absolute, relative), &
+            test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of complex(real64) value.
-    !> Test passes if both real and imaginary parts satisfy |actual - expected| < tol.
-    subroutine assert_equal_complex64(actual, expected, test_name, tol)
+    !> Assert that two complex(real64) numbers are equal within the tolerances.
+    subroutine assert_equal_complex64(actual, expected, test_name, tol, rtol)
         !> Actual value.
         complex(real64), intent(in) :: actual
         !> Expected value.
         complex(real64), intent(in) :: expected
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Tolerance for comparison (default 1.0d-12).
+        !> Absolute tolerance (default: 1e-12, or 0 if only rtol is given).
         real(real64), intent(in), optional :: tol
-        real(real64) :: tolerance
-        real(real64), parameter :: tolerance_default = 1.0d-12
-        
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
-        
-        if(abs(real(actual) - real(expected)) < tolerance .and. &
-           abs(aimag(actual) - aimag(expected)) < tolerance) then
-            call report_pass(test_name)
-        else
-            call report_fail_complex64(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_complex64
+        !> Tolerance relative to the expected value (default: 0).
+        real(real64), intent(in), optional :: rtol
+        real(real64) :: absolute
+        real(real64) :: relative
+        logical :: is_valid
+
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
+
+        ! Compare and record.
+        call report_comparison(is_close(actual, expected, absolute, relative), &
+            test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of logical value.
+    !> Assert that two logical values are equal.
     subroutine assert_equal_logical(actual, expected, test_name)
         !> Actual value.
         logical, intent(in) :: actual
         !> Expected value.
         logical, intent(in) :: expected
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(actual .eqv. expected) then
-            call report_pass(test_name)
-        else
-            call report_fail_logical(test_name)
-        end if
-    end subroutine assert_equal_logical
+
+        ! Compare and record.
+        call report_comparison(actual .eqv. expected, test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert equality of character value.
+    !> Assert that two strings are equal.
     subroutine assert_equal_character(actual, expected, test_name)
         !> Actual value.
         character(len=*), intent(in) :: actual
         !> Expected value.
         character(len=*), intent(in) :: expected
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(actual == expected) then
-            call report_pass(test_name)
-        else
-            call report_fail_character(test_name, expected, actual)
-        end if
-    end subroutine assert_equal_character
+
+        ! Compare and record.
+        call report_comparison(is_same_string(actual, expected), test_name, to_string(actual), to_string(expected))
+    end subroutine
 
 
-    !> Assert that condition is true.
-    subroutine assert_true(condition, test_name)
-        !> Condition to test.
-        logical, intent(in) :: condition
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(condition) then
-            call report_pass(test_name)
-        else
-            call report_fail_simple(test_name, msg_err_expected_true)
-        end if
-    end subroutine assert_true
-
-
-    !> Assert that condition is false.
-    subroutine assert_false(condition, test_name)
-        !> Condition to test.
-        logical, intent(in) :: condition
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        
-        test_count = test_count + 1
-        
-        if(.not. condition) then
-            call report_pass(test_name)
-        else
-            call report_fail_simple(test_name, msg_err_expected_false)
-        end if
-    end subroutine assert_false
-
-
-    !> Assert equality of int8 array.
+    !> Assert that two arrays of int8 integers are equal.
     subroutine assert_array_equal_int8(actual, expected, test_name)
         !> Actual array.
         integer(int8), intent(in) :: actual(:)
         !> Expected array.
         integer(int8), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        integer :: i
-        character(len=100) :: error_msg
-        
-        test_count = test_count + 1
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(actual(i) /= expected(i)) then
-                write(error_msg, '(A,I0,A,I0,A,I0)') msg_err_array_differ, i, ": ", expected(i), msg_vs, actual(i)
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (actual(position) == expected(position)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_int8
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of int16 array.
+    !> Assert that two arrays of int16 integers are equal.
     subroutine assert_array_equal_int16(actual, expected, test_name)
         !> Actual array.
         integer(int16), intent(in) :: actual(:)
         !> Expected array.
         integer(int16), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        integer :: i
-        character(len=100) :: error_msg
-        
-        test_count = test_count + 1
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(actual(i) /= expected(i)) then
-                write(error_msg, '(A,I0,A,I0,A,I0)') msg_err_array_differ, i, ": ", expected(i), msg_vs, actual(i)
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (actual(position) == expected(position)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_int16
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of int32 array.
+    !> Assert that two arrays of int32 integers are equal.
     subroutine assert_array_equal_int32(actual, expected, test_name)
         !> Actual array.
         integer(int32), intent(in) :: actual(:)
         !> Expected array.
         integer(int32), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        integer :: i
-        character(len=100) :: error_msg
-        
-        test_count = test_count + 1
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(actual(i) /= expected(i)) then
-                write(error_msg, '(A,I0,A,I0,A,I0)') msg_err_array_differ, i, ": ", expected(i), msg_vs, actual(i)
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (actual(position) == expected(position)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_int32
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of int64 array.
+    !> Assert that two arrays of int64 integers are equal.
     subroutine assert_array_equal_int64(actual, expected, test_name)
         !> Actual array.
         integer(int64), intent(in) :: actual(:)
         !> Expected array.
         integer(int64), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        integer :: i
-        character(len=100) :: error_msg
-        
-        test_count = test_count + 1
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(actual(i) /= expected(i)) then
-                write(error_msg, '(A,I0,A,I0,A,I0)') msg_err_array_differ, i, ": ", expected(i), msg_vs, actual(i)
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (actual(position) == expected(position)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_int64
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of real32 array.
-    !> Test passes if |actual(i) - expected(i)| < tol for all i.
-    subroutine assert_array_equal_real(actual, expected, test_name, tol)
+    !> Assert that two arrays of real32 numbers are equal within the tolerances.
+    subroutine assert_array_equal_real32(actual, expected, test_name, tol, rtol)
         !> Actual array.
         real(real32), intent(in) :: actual(:)
         !> Expected array.
         real(real32), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Tolerance for comparison.
+        !> Absolute tolerance (default: 1e-6, or 0 if only rtol is given).
         real(real32), intent(in), optional :: tol
-        real(real32) :: tolerance
-        real(real32), parameter :: tolerance_default = 1.0e-6
-        integer :: i
-        character(len=100) :: error_msg
-        
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(abs(actual(i) - expected(i)) >= tolerance) then
-                write(error_msg, '(A,I0,A,E12.5,A,E12.5)') msg_err_array_differ, i, ": ", expected(i), msg_vs, actual(i)
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        !> Tolerance relative to each expected element (default: 0).
+        real(real32), intent(in), optional :: rtol
+        real(real32) :: absolute
+        real(real32) :: relative
+        logical :: is_valid
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (is_close(actual(position), expected(position), absolute, relative)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_real
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of real64 array.
-    !> Test passes if |actual(i) - expected(i)| < tol for all i.
-    subroutine assert_array_equal_double(actual, expected, test_name, tol)
+    !> Assert that two arrays of real64 numbers are equal within the tolerances.
+    subroutine assert_array_equal_real64(actual, expected, test_name, tol, rtol)
         !> Actual array.
         real(real64), intent(in) :: actual(:)
         !> Expected array.
         real(real64), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Tolerance for comparison.
+        !> Absolute tolerance (default: 1e-12, or 0 if only rtol is given).
         real(real64), intent(in), optional :: tol
-        real(real64) :: tolerance
-        real(real64), parameter :: tolerance_default = 1.0d-12
-        integer :: i
-        character(len=100) :: error_msg
-        
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(abs(actual(i) - expected(i)) >= tolerance) then
-                write(error_msg, '(A,I0,A,E20.12,A,E20.12)') msg_err_array_differ, i, ": ", expected(i), msg_vs, actual(i)
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        !> Tolerance relative to each expected element (default: 0).
+        real(real64), intent(in), optional :: rtol
+        real(real64) :: absolute
+        real(real64) :: relative
+        logical :: is_valid
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (is_close(actual(position), expected(position), absolute, relative)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_double
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of complex(real32) array.
-    !> Test passes if both real and imaginary parts satisfy |actual(i) - expected(i)| < tol for all i.
-    subroutine assert_array_equal_complex32(actual, expected, test_name, tol)
+    !> Assert that two arrays of complex(real32) numbers are equal within the tolerances.
+    subroutine assert_array_equal_complex32(actual, expected, test_name, tol, rtol)
         !> Actual array.
         complex(real32), intent(in) :: actual(:)
         !> Expected array.
         complex(real32), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Tolerance for comparison.
+        !> Absolute tolerance (default: 1e-6, or 0 if only rtol is given).
         real(real32), intent(in), optional :: tol
-        real(real32) :: tolerance
-        real(real32), parameter :: tolerance_default = 1.0e-6
-        integer :: i
-        character(len=150) :: error_msg
-        
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(abs(real(actual(i)) - real(expected(i))) >= tolerance .or. &
-               abs(aimag(actual(i)) - aimag(expected(i))) >= tolerance) then
-                write(error_msg, '(A,I0,A,"(",E12.5,",",E12.5,")",A,"(",E12.5,",",E12.5,")")') &
-                    msg_err_array_differ, i, ": ", real(expected(i)), aimag(expected(i)), &
-                    msg_vs, real(actual(i)), aimag(actual(i))
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        !> Tolerance relative to each expected element (default: 0).
+        real(real32), intent(in), optional :: rtol
+        real(real32) :: absolute
+        real(real32) :: relative
+        logical :: is_valid
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (is_close(actual(position), expected(position), absolute, relative)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_complex32
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of complex(real64) array.
-    !> Test passes if both real and imaginary parts satisfy |actual(i) - expected(i)| < tol for all i.
-    subroutine assert_array_equal_complex64(actual, expected, test_name, tol)
+    !> Assert that two arrays of complex(real64) numbers are equal within the tolerances.
+    subroutine assert_array_equal_complex64(actual, expected, test_name, tol, rtol)
         !> Actual array.
         complex(real64), intent(in) :: actual(:)
         !> Expected array.
         complex(real64), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Tolerance for comparison.
+        !> Absolute tolerance (default: 1e-12, or 0 if only rtol is given).
         real(real64), intent(in), optional :: tol
-        real(real64) :: tolerance
-        real(real64), parameter :: tolerance_default = 1.0d-12
-        integer :: i
-        character(len=200) :: error_msg
-        
-        test_count = test_count + 1
-        tolerance = tolerance_default
-        if(present(tol)) tolerance = tol
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(abs(real(actual(i)) - real(expected(i))) >= tolerance .or. &
-               abs(aimag(actual(i)) - aimag(expected(i))) >= tolerance) then
-                write(error_msg, '(A,I0,A,"(",E20.12,",",E20.12,")",A,"(",E20.12,",",E20.12,")")') &
-                    msg_err_array_differ, i, ": ", real(expected(i)), aimag(expected(i)), &
-                    msg_vs, real(actual(i)), aimag(actual(i))
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        !> Tolerance relative to each expected element (default: 0).
+        real(real64), intent(in), optional :: rtol
+        real(real64) :: absolute
+        real(real64) :: relative
+        logical :: is_valid
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If a tolerance is invalid, get_tolerances has recorded the failure.
+        call get_tolerances(test_name, absolute, relative, is_valid, tol, rtol)
+        if (.not. is_valid) return
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (is_close(actual(position), expected(position), absolute, relative)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_complex64
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Assert equality of character array.
-    !> Compares exact character match without trimming whitespace.
+    !> Assert that two arrays of logical values are equal.
+    subroutine assert_array_equal_logical(actual, expected, test_name)
+        !> Actual array.
+        logical, intent(in) :: actual(:)
+        !> Expected array.
+        logical, intent(in) :: expected(:)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (actual(position) .eqv. expected(position)) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
+        end do
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
+
+
+    !> Assert that two arrays of strings are equal.
     subroutine assert_array_equal_character(actual, expected, test_name)
         !> Actual array.
         character(len=*), intent(in) :: actual(:)
         !> Expected array.
         character(len=*), intent(in) :: expected(:)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        integer :: i
-        character(len=200) :: error_msg
-        
-        test_count = test_count + 1
-        
-        if(size(actual) /= size(expected)) then
-            call report_fail_simple(test_name, msg_err_array_size)
-            return
-        end if
-        
-        do i = 1, size(actual)
-            if(actual(i) /= expected(i)) then
-                write(error_msg, '(A,I0,A,A,A,A,A,A,A)') &
-                    msg_err_array_differ, i, ': "', expected(i), '"', msg_vs, '"', actual(i), '"'
-                call report_fail_simple(test_name, trim(error_msg))
-                return
-            end if
+        integer :: first_mismatch
+        integer :: mismatch_count
+        integer :: position
+
+        ! If the sizes differ, has_same_size has recorded the failure.
+        if (.not. has_same_size(size(actual), size(expected), test_name)) return
+
+        ! Find the mismatches. A loop needs no temporary array, which could exhaust the stack.
+        first_mismatch = 0
+        mismatch_count = 0
+        do position = 1, size(actual)
+            if (is_same_string(actual(position), expected(position))) cycle
+            if (first_mismatch == 0) first_mismatch = position
+            mismatch_count = mismatch_count + 1
         end do
-        
-        call report_pass(test_name)
-    end subroutine assert_array_equal_character
+
+        ! Record the result with the first mismatch.
+        if (mismatch_count == 0) then
+            call report_pass(test_name)
+        else
+            call report_array_mismatch(test_name, first_mismatch, mismatch_count, size(actual), &
+                to_string(actual(first_mismatch)), to_string(expected(first_mismatch)))
+        end if
+    end subroutine
 
 
-    !> Report test pass.
-    subroutine report_pass(test_name)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-
-        passed_count = passed_count + 1
-        print fmt_test_result, color_green, msg_pass, color_reset, trim(test_name)
-    end subroutine report_pass
-
-
-    !> Report int8 test failure.
-    subroutine report_fail_int8(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        integer(int8), intent(in) :: expected
-        !> Actual value.
-        integer(int8), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,I0,A,A,I0)', msg_indent, "expected = ", expected, msg_vs, "actual = ", actual
-    end subroutine report_fail_int8
-
-
-    !> Report int16 test failure.
-    subroutine report_fail_int16(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        integer(int16), intent(in) :: expected
-        !> Actual value.
-        integer(int16), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,I0,A,A,I0)', msg_indent, "expected = ", expected, msg_vs, "actual = ", actual
-    end subroutine report_fail_int16
-
-
-    !> Report int32 test failure.
-    subroutine report_fail_int32(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        integer(int32), intent(in) :: expected
-        !> Actual value.
-        integer(int32), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,I0,A,A,I0)', msg_indent, "expected = ", expected, msg_vs, "actual = ", actual
-    end subroutine report_fail_int32
-
-
-    !> Report int64 test failure.
-    subroutine report_fail_int64(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        integer(int64), intent(in) :: expected
-        !> Actual value.
-        integer(int64), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,I0,A,A,I0)', msg_indent, "expected = ", expected, msg_vs, "actual = ", actual
-    end subroutine report_fail_int64
-
-
-    !> Report real32 test failure.
-    subroutine report_fail_real(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        real(real32), intent(in) :: expected
+    !> Assert that a real32 number is NaN.
+    subroutine assert_nan_real32(actual, test_name)
         !> Actual value.
         real(real32), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,G0,A,A,G0)', msg_indent, "expected = ", expected, msg_vs, "actual = ", actual
-    end subroutine report_fail_real
-
-
-    !> Report real64 test failure.
-    subroutine report_fail_double(test_name, expected, actual)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Expected value.
-        real(real64), intent(in) :: expected
+
+        ! Examine and record.
+        call report_comparison(is_nan(actual), test_name, to_string(actual), "NaN")
+    end subroutine
+
+
+    !> Assert that a real64 number is NaN.
+    subroutine assert_nan_real64(actual, test_name)
         !> Actual value.
         real(real64), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,G0,A,A,G0)', msg_indent, "expected = ", expected, msg_vs, "actual = ", actual
-    end subroutine report_fail_double
-
-
-    !> Report complex(real32) test failure.
-    subroutine report_fail_complex32(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        complex(real32), intent(in) :: expected
-        !> Actual value.
-        complex(real32), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,"(",G0,",",G0,")",A,A,"(",G0,",",G0,")")', &
-            msg_indent, "expected = ", real(expected), aimag(expected), &
-            msg_vs, "actual = ", real(actual), aimag(actual)
-    end subroutine report_fail_complex32
-
-
-    !> Report complex(real64) test failure.
-    subroutine report_fail_complex64(test_name, expected, actual)
-        !> Test name.
-        character(len=*), intent(in) :: test_name
-        !> Expected value.
-        complex(real64), intent(in) :: expected
-        !> Actual value.
-        complex(real64), intent(in) :: actual
-
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print '(A,A,"(",G0,",",G0,")",A,A,"(",G0,",",G0,")")', &
-            msg_indent, "expected = ", real(expected), aimag(expected), &
-            msg_vs, "actual = ", real(actual), aimag(actual)
-    end subroutine report_fail_complex64
-
-
-    !> Report logical test failure.
-    subroutine report_fail_logical(test_name)
-        !> Test name.
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
 
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-    end subroutine report_fail_logical
+        ! Examine and record.
+        call report_comparison(is_nan(actual), test_name, to_string(actual), "NaN")
+    end subroutine
 
 
-    !> Report character test failure.
-    subroutine report_fail_character(test_name, expected, actual)
-        !> Test name.
+    !> Assert that a condition is true.
+    subroutine assert_true(condition, test_name)
+        !> Condition to examine.
+        logical, intent(in) :: condition
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Expected value.
-        character(len=*), intent(in) :: expected
-        !> Actual value.
+
+        ! Record the condition itself.
+        if (condition) then
+            call report_pass(test_name)
+        else
+            call report_fail(test_name, "Expected TRUE, got FALSE")
+        end if
+    end subroutine
+
+
+    !> Assert that a condition is false.
+    subroutine assert_false(condition, test_name)
+        !> Condition to examine.
+        logical, intent(in) :: condition
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+
+        ! Record the opposite of the condition.
+        if (.not. condition) then
+            call report_pass(test_name)
+        else
+            call report_fail(test_name, "Expected FALSE, got TRUE")
+        end if
+    end subroutine
+
+
+    !> Determine the real32 tolerances, and report invalid ones as a failure.
+    subroutine get_tolerances_real32(test_name, absolute, relative, is_valid, tol, rtol)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Absolute tolerance to use.
+        real(real32), intent(out) :: absolute
+        !> Relative tolerance to use.
+        real(real32), intent(out) :: relative
+        !> Whether both tolerances can be used.
+        logical, intent(out) :: is_valid
+        !> Absolute tolerance given by the user.
+        real(real32), intent(in), optional :: tol
+        !> Relative tolerance given by the user.
+        real(real32), intent(in), optional :: rtol
+
+        ! The default applies only if the user gives no tolerance at all.
+        absolute = 0.0_real32
+        relative = 0.0_real32
+        if (.not. present(tol) .and. .not. present(rtol)) absolute = default_tolerance_real32
+        if (present(tol)) absolute = tol
+        if (present(rtol)) relative = rtol
+
+        ! An assertion with an invalid tolerance fails, because it cannot be judged.
+        is_valid = is_valid_tolerance(absolute) .and. is_valid_tolerance(relative)
+        if (.not. is_valid) then
+            call report_fail(test_name, "Invalid tolerance (negative, NaN, or infinite): tol = " &
+                // to_string(absolute) // ", rtol = " // to_string(relative))
+        end if
+    end subroutine
+
+
+    !> Determine the real64 tolerances, and report invalid ones as a failure.
+    subroutine get_tolerances_real64(test_name, absolute, relative, is_valid, tol, rtol)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Absolute tolerance to use.
+        real(real64), intent(out) :: absolute
+        !> Relative tolerance to use.
+        real(real64), intent(out) :: relative
+        !> Whether both tolerances can be used.
+        logical, intent(out) :: is_valid
+        !> Absolute tolerance given by the user.
+        real(real64), intent(in), optional :: tol
+        !> Relative tolerance given by the user.
+        real(real64), intent(in), optional :: rtol
+
+        ! The default applies only if the user gives no tolerance at all.
+        absolute = 0.0_real64
+        relative = 0.0_real64
+        if (.not. present(tol) .and. .not. present(rtol)) absolute = default_tolerance_real64
+        if (present(tol)) absolute = tol
+        if (present(rtol)) relative = rtol
+
+        ! An assertion with an invalid tolerance fails, because it cannot be judged.
+        is_valid = is_valid_tolerance(absolute) .and. is_valid_tolerance(relative)
+        if (.not. is_valid) then
+            call report_fail(test_name, "Invalid tolerance (negative, NaN, or infinite): tol = " &
+                // to_string(absolute) // ", rtol = " // to_string(relative))
+        end if
+    end subroutine
+
+
+    !> Whether two arrays have the same size. A difference is reported as a failure.
+    function has_same_size(actual_size, expected_size, test_name) result(is_same)
+        !> Size of the actual array.
+        integer, intent(in) :: actual_size
+        !> Size of the expected array.
+        integer, intent(in) :: expected_size
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Whether the sizes are equal.
+        logical :: is_same
+
+        ! Compare, and report only a difference.
+        is_same = actual_size == expected_size
+        if (.not. is_same) then
+            call report_fail(test_name, "Array sizes differ: expected = " &
+                // to_string(expected_size) // " vs actual = " // to_string(actual_size))
+        end if
+    end function
+
+
+    !> Record the result of a comparison, and show the values if it failed.
+    subroutine report_comparison(is_passed, test_name, actual, expected)
+        !> Whether the assertion passed.
+        logical, intent(in) :: is_passed
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Actual value as a string.
         character(len=*), intent(in) :: actual
+        !> Expected value as a string.
+        character(len=*), intent(in) :: expected
 
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print fmt_test_result, msg_indent, msg_expected, '"', expected, '", ', msg_got, '"', actual, '"'
-    end subroutine report_fail_character
+        ! The values are of interest only after a failure.
+        if (is_passed) then
+            call report_pass(test_name)
+        else
+            call report_fail(test_name, "expected = " // expected // " vs actual = " // actual)
+        end if
+    end subroutine
 
 
-    !> Report test failure with simple message.
-    subroutine report_fail_simple(test_name, message)
-        !> Test name.
+    !> Record a mismatch of arrays, and show the first one.
+    subroutine report_array_mismatch(test_name, first_mismatch, mismatch_count, array_size, &
+            actual, expected)
+        !> Name of the assertion.
         character(len=*), intent(in) :: test_name
-        !> Error message.
-        character(len=*), intent(in) :: message
+        !> Index of the first mismatch, counted from 1.
+        integer, intent(in) :: first_mismatch
+        !> Number of mismatches.
+        integer, intent(in) :: mismatch_count
+        !> Number of elements.
+        integer, intent(in) :: array_size
+        !> First different actual element as a string.
+        character(len=*), intent(in) :: actual
+        !> First different expected element as a string.
+        character(len=*), intent(in) :: expected
 
-        failed_count = failed_count + 1
-        print fmt_test_result, color_red, msg_fail, color_reset, trim(test_name)
-        print fmt_test_result, msg_indent, trim(message)
-    end subroutine report_fail_simple
+        ! Show one element and the number of mismatches, because arrays may be large.
+        call report_fail(test_name, "Arrays differ at index " // to_string(first_mismatch) &
+            // ": expected = " // expected // " vs actual = " // actual &
+            // " (" // to_string(mismatch_count) // " of " // to_string(array_size) &
+            // " elements differ)")
+    end subroutine
 
 
-    !> Print test results summary.
-    subroutine print_summary()
-        print '(A)', ""
-        print '(A)', msg_separation_line
-        print fmt_count, msg_total, test_count
-        print fmt_result_summary, color_green, msg_pass, passed_count, color_reset
-        print fmt_result_summary, color_red, msg_fail, failed_count, color_reset
-        print '(A)', msg_separation_line
-    end subroutine print_summary
+    !> Record and show a passed assertion.
+    subroutine report_pass(test_name)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+
+        ! Count it, and show its name.
+        call record_assertion(is_passed=.true.)
+        print "(A)", color_green() // label_pass // color_reset() // trim(test_name)
+    end subroutine
 
 
-    !> Reset test statistics.
+    !> Record and show a failed assertion.
+    subroutine report_fail(test_name, reason)
+        !> Name of the assertion.
+        character(len=*), intent(in) :: test_name
+        !> Reason of the failure.
+        character(len=*), intent(in) :: reason
+
+        ! Count it, and show its name and the reason.
+        call record_assertion(is_passed=.false.)
+        print "(A)", color_red() // label_fail // color_reset() // trim(test_name)
+        print "(A)", indentation // reason
+    end subroutine
+
+
+    !> Show the numbers of passed and failed assertions.
+    !>
+    !> By default, the program ends with exit code 1 if an assertion has failed.
+    subroutine print_summary(stop_on_failure)
+        !> Whether to end the program with exit code 1 after a failure (default: true).
+        logical, intent(in), optional :: stop_on_failure
+        logical :: is_stopping
+
+        ! Show the counts.
+        print "(A)", ""
+        print "(A)", separation_line
+        print "(A,I0)", "Total tests: ", get_passed_count() + get_failed_count()
+        print "(A,A,I4,A)", color_green(), label_pass, get_passed_count(), color_reset()
+        print "(A,A,I4,A)", color_red(), label_fail, get_failed_count(), color_reset()
+        print "(A)", separation_line
+
+        ! Without a nonzero exit code, scripts and CI would overlook the failure.
+        is_stopping = .true.
+        if (present(stop_on_failure)) is_stopping = stop_on_failure
+        if (is_stopping .and. get_failed_count() > 0) stop 1
+    end subroutine
+
+
+    !> Clear the numbers that print_summary shows.
+    !>
+    !> The result of a test that is run by fortest_runner is not affected.
     subroutine reset_stats()
-        test_count = 0
-        passed_count = 0
-        failed_count = 0
-    end subroutine reset_stats
+        ! The counts are kept in fortest_state.
+        call reset_state()
+    end subroutine
 
+
+    !> Skip the running test.
+    !>
+    !> The result becomes SKIP when the test has run to its end, unless an assertion
+    !> has failed. This procedure returns, so the test must return by itself.
+    subroutine skip_test(reason)
+        !> Reason, which is shown in the results.
+        character(len=*), intent(in) :: reason
+
+        ! The request is kept in fortest_state.
+        call request_skip(reason)
+    end subroutine
 end module fortest_assertions

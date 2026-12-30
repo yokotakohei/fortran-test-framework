@@ -9,13 +9,22 @@ permissions:
 
 jobs:
   pytest:
-    name: pytest (gfortran ${{ matrix.gfortran }})
+    name: pytest (gfortran ${{ matrix.gfortran }}, fpm ${{ matrix.fpm }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
+      # An old and a new version of fpm are used, because fortest reads the output of fpm.
       matrix:
-        gfortran: ["13", "14"]
+        include:
+          - gfortran: "13"
+            fpm: "0.9.0"
+            fpm-file: fpm-0.9.0-linux-x86_64
+            fpm-sha256: d8c5d0070a04725624c00a3cbc28e9e5187f8ac522509ba2290e21da1c4477e8
+          - gfortran: "14"
+            fpm: "0.14.0"
+            fpm-file: fpm-0.14.0-linux-x86_64-gcc-14
+            fpm-sha256: 8dbc48ce5491cb862cfc1ec8740dcb2da0ec1555db079ace31a01b3a6e6f3437
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The current version and its tests call the compiler by the name "gfortran".
+      # fpm, CMake, and the tests call the compiler by the name "gfortran".
       - name: Install gfortran
         run: |
           sudo apt-get update
@@ -32,13 +41,148 @@ jobs:
           ln -s "$(command -v gfortran-${{ matrix.gfortran }})" "$RUNNER_TEMP/compiler/gfortran"
           echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
 
+      - name: Install fpm
+        run: |
+          mkdir "$RUNNER_TEMP/fpm"
+          curl -sSLf -o "$RUNNER_TEMP/fpm/fpm" "https://github.com/fortran-lang/fpm/releases/download/v${{ matrix.fpm }}/${{ matrix.fpm-file }}"
+          echo "${{ matrix.fpm-sha256 }}  $RUNNER_TEMP/fpm/fpm" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/fpm/fpm"
+          echo "$RUNNER_TEMP/fpm" >> "$GITHUB_PATH"
+
       - name: Install the Python package
-        run: python -m pip install pytest -e fortest/
+        run: python -m pip install pytest pytest-github-actions-annotate-failures setuptools -e fortest/
 
       - name: Check the compiler version
-        run: gfortran --version | head -n 1 | grep -F " ${{ matrix.gfortran }}."
+        run: |
+          echo "::notice::$(gfortran --version | head -n 1); $(fpm --version | head -n 1); $(cmake --version | head -n 1)"
+          gfortran --version | head -n 1 | grep -F " ${{ matrix.gfortran }}."
+          fpm --version | head -n 1 | grep -F " ${{ matrix.fpm }},"
 
-      # -rsx lists skipped tests and known defects, so that neither is hidden.
+      # -rsx lists skipped tests and expected failures, so that neither is hidden. The tests
+      # include the projects in the directory examples, and the files and commands of the README.
       - name: Run the tests
         working-directory: fortest
         run: python -m pytest -rsx
+
+  # Processes are stopped by other code on Windows, and are started by another shell.
+  windows:
+    name: pytest (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # gfortran, CMake, and Ninja belong to the image.
+      - name: Install fpm
+        run: |
+          mkdir "$RUNNER_TEMP/fpm"
+          cd "$RUNNER_TEMP/fpm"
+          curl -sSLf -o fpm.exe "https://github.com/fortran-lang/fpm/releases/download/v0.14.0/fpm-0.14.0-windows-x86_64-gcc-14.exe"
+          echo "d6028f732093e64fc8d16939ed5d9ec71adf25ea89a74dfe2540238366f3769e  fpm.exe" | sha256sum --check
+          echo "$RUNNER_TEMP/fpm" >> "$GITHUB_PATH"
+
+      - name: Install the Python package
+        run: python -m pip install pytest pytest-github-actions-annotate-failures setuptools -e fortest/
+
+      - name: Show the versions
+        run: |
+          ninja --version
+          echo "::notice::$(gfortran --version | head -n 1); $(fpm --version | head -n 1); $(cmake --version | head -n 1)"
+
+      - name: Run the tests
+        working-directory: fortest
+        run: python -m pytest -rsx
+
+  macos:
+    name: pytest (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The image has gfortran only with the number of its version in the name.
+      - name: Select gfortran
+        run: |
+          mkdir "$RUNNER_TEMP/compiler"
+          ln -s "$(command -v gfortran-14)" "$RUNNER_TEMP/compiler/gfortran"
+          echo "$RUNNER_TEMP/compiler" >> "$GITHUB_PATH"
+
+      - name: Install fpm
+        run: |
+          mkdir "$RUNNER_TEMP/fpm"
+          cd "$RUNNER_TEMP/fpm"
+          curl -sSLf -o fpm "https://github.com/fortran-lang/fpm/releases/download/v0.14.0/fpm-0.14.0-macos-arm64-gcc-14"
+          echo "e5abc557c79f166fbb8329b17c0f59ac2d347be94e1cdb0bd46056885c26a902  fpm" | shasum --algorithm 256 --check
+          chmod +x fpm
+          echo "$RUNNER_TEMP/fpm" >> "$GITHUB_PATH"
+
+      - name: Install the Python package
+        run: python -m pip install pytest pytest-github-actions-annotate-failures setuptools -e fortest/
+
+      - name: Show the versions
+        run: |
+          echo "::notice::$(gfortran --version | head -n 1); $(fpm --version | head -n 1); $(cmake --version | head -n 1); $(sw_vers -productVersion)"
+
+      - name: Run the tests
+        working-directory: fortest
+        run: python -m pytest -rsx
+
+  # Check that the Fortran library, the generated main programs, and the fortest command
+  # also work with ifx. test_discovery.py and test_package.py are not run here, because they
+  # need no compiler.
+  ifx:
+    name: pytest (ifx)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Copy only the runtime libraries of ifx, so that the other libraries of the
+      # conda environment do not replace those of the system.
+      - name: Install ifx
+        run: |
+          "$CONDA/bin/conda" create --yes --quiet --prefix "$RUNNER_TEMP/ifx" --override-channels \
+            --channel https://software.repos.intel.com/python/conda --channel conda-forge \
+            ifx_impl_linux-64=2026.3.0
+          echo "PATH=$PATH:$RUNNER_TEMP/ifx/bin" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/ifx-runtime"
+          cp -P "$RUNNER_TEMP"/ifx/lib/lib{imf,intlc,svml,irng,ifcore,ifcoremt,ifport}.so* "$RUNNER_TEMP/ifx-runtime"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ifx-runtime" >> "$GITHUB_ENV"
+
+      - name: Install fpm
+        run: |
+          mkdir "$RUNNER_TEMP/fpm"
+          curl -sSLf -o "$RUNNER_TEMP/fpm/fpm" "https://github.com/fortran-lang/fpm/releases/download/v0.14.0/fpm-0.14.0-linux-x86_64-gcc-14"
+          echo "8dbc48ce5491cb862cfc1ec8740dcb2da0ec1555db079ace31a01b3a6e6f3437  $RUNNER_TEMP/fpm/fpm" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/fpm/fpm"
+          echo "$RUNNER_TEMP/fpm" >> "$GITHUB_PATH"
+
+      - name: Install pytest
+        run: python -m pip install pytest pytest-github-actions-annotate-failures
+
+      - name: Check the compiler version
+        run: ifx --version
+
+      - name: Run the tests that use the compiler
+        working-directory: fortest
+        env:
+          FC: ifx
+        run: >-
+          python -m pytest -rsx tests/test_assertions.py tests/test_runner.py tests/test_generator.py
+          tests/test_command.py tests/test_missed_failures.py tests/test_library_build.py
+          tests/test_examples.py tests/test_readme.py

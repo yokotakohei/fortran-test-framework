@@ -1,10 +1,17 @@
 cmake_minimum_required(VERSION 3.15)
-project(fortest-assertions VERSION 0.1.0 LANGUAGES Fortran)
+project(fortest-assertions VERSION 0.2.0 LANGUAGES Fortran)
+
+# Sources of the library
+set(FORTEST_SOURCES
+    src/module_fortest_comparison.f90
+    src/module_fortest_ansi.f90
+    src/module_fortest_state.f90
+    src/module_fortest_assertions.f90
+    src/module_fortest_runner.f90
+)
 
 # Create library target
-add_library(fortest-assertions
-    src/module_fortest_assertions.f90
-)
+add_library(fortest-assertions ${FORTEST_SOURCES})
 
 # Set module directory
 set_target_properties(fortest-assertions PROPERTIES
@@ -18,7 +25,7 @@ target_include_directories(fortest-assertions
         $<INSTALL_INTERFACE:include/fortest>
 )
 
-# Create alias for FetchContent usage (fortest::assertions)
+# Create alias for FetchContent and add_subdirectory (fortest::assertions)
 add_library(fortest::assertions ALIAS fortest-assertions)
 
 # Installation rules
@@ -39,7 +46,7 @@ install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/mod/
 )
 
 # Install source files (for FPM compatibility)
-install(FILES src/module_fortest_assertions.f90
+install(FILES ${FORTEST_SOURCES}
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fortest
 )
 
@@ -53,5 +60,3 @@ install(EXPORT fortest-assertions-targets
 # Note: For FetchContent usage, the alias fortest::assertions is available.
 # For find_package() support after installation, create cmake/fortest-assertions-config.cmake.in
 
-# Create alias for use as a subdirectory
-add_library(fortest::assertions ALIAS fortest-assertions)

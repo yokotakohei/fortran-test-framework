@@ -1,13 +1,7 @@
 """
-fortest - Automated test runner for Fortran.
+fortest - Test tool for Fortran.
 
-A simple test discovery and execution framework for Fortran with
-automatic test harness generation.
+Finds test procedures, generates a main program for them, and runs it with fpm or CMake.
 """
 
-__version__ = "0.1.0"
-
-from fortest.fortran_test_runner import FortranTestRunner
-from fortest.fortran_test_executor import FortranTestExecutor
-
-__all__ = ["FortranTestRunner", "FortranTestExecutor"]
+__version__ = "0.2.0"

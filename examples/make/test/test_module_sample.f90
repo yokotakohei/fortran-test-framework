@@ -1,80 +1,50 @@
-!> Tests of functions in module_sample.
+!> Tests of the functions in module_sample.
 module test_module_sample
-    use, intrinsic :: iso_fortran_env
-    use module_sample
-    use fortest_assertions
+    use, intrinsic :: iso_fortran_env, only : real32
+    use fortest_assertions, only : assert_equal, assert_false, assert_true
+    use module_sample, only : add_integers, divide_integer, is_positive, multiply_real
     implicit none
 
 contains
 
-    !> Test of add_integers.
+    !> Integers are added.
     subroutine test_add_integers()
-        integer(int32) :: result
-
-        result = add_integers(2, 3)
-        call assert_equal(result, 5, "add_integers(2, 3) should return 5")
-    end subroutine test_add_integers
+        call assert_equal(add_integers(2, 3), 5, "2 + 3")
+    end subroutine
 
 
-    !> Test of multiply_real with tol=1.0e-6.
+    !> Real numbers are equal within a tolerance.
     subroutine test_multiply_real()
-        real(real32) :: result
-
-        result = multiply_real(0.0e0, 100.0e0)
-
-        ! tol is specified as single precision
-        call assert_equal(result, 0.0e0, tol=1.0e-6, test_name="multiply_real(0.0, 100.0) should return 0.0")
-    end subroutine test_multiply_real
+        call assert_equal(multiply_real(0.1_real32, 3.0_real32), 0.3_real32, "0.1 * 3.0", tol=1.0e-6_real32)
+    end subroutine
 
 
-    !> Fail case
-    subroutine test_multiply_real_fail()
-        real(real32) :: result
-
-        result = multiply_real(0.0e0, 100.0e0)
-
-        ! tol is specified as single precision
-        call assert_equal(result, 1.0e0, tol=1.0e-6, test_name="multiply_real(0.0, 100.0) should return 0.0")
-    end subroutine test_multiply_real_fail
+    !> A test can have several assertions.
+    subroutine test_is_positive()
+        call assert_true(is_positive(42), "42 is positive")
+        call assert_false(is_positive(0), "0 is not positive")
+        call assert_false(is_positive(-7), "-7 is not positive")
+    end subroutine
 
 
-    !> Test of divide_integer.
+    !> Integers are divided.
     subroutine test_divide_integer()
-        integer(int32) :: result
-
-        result = divide_integer(4, 2)
-        call assert_equal(result, 2, "divide_integer(4, 2) should return 2")
-    end subroutine test_divide_integer
+        call assert_equal(divide_integer(4, 2), 2, "4 / 2")
+    end subroutine
 
 
-    !> Test of divide_integer with error stop.
-    subroutine test_error_stop_divide_integer_zero_division()
-        integer(int32) :: result
-
-        result = divide_integer(4, 0)
-    end subroutine test_error_stop_divide_integer_zero_division
-
-
-    !> Failure case for error stop.
-    ! This test is named like a normal test, not an error stop test.
-    subroutine test_divide_integer_zero_division_fail()
-        integer(int32) :: result
-
-        ! This is error stop code, but test expects no error stop.
-        result = divide_integer(4, 0)
-    end subroutine test_divide_integer_zero_division_fail
+    !> Division by zero stops the program with a message.
+    !@error_stop message="Zero division"
+    subroutine test_zero_division()
+        call assert_equal(divide_integer(4, 0), 0, "not reached")
+    end subroutine
 
 
-    !> Test of logical values.
-    ! This is an example of multiple assertions within a single test.
-    subroutine test_logical_operations()
-        logical :: result
+    !> The exit code after the message is 1.
+    !@error_stop code=1
+    !@x_fail compiler=ifx: error stop with a string ends with exit code 128
+    subroutine test_exit_code_of_zero_division()
+        call assert_equal(divide_integer(4, 0), 0, "not reached")
+    end subroutine
 
-        result = is_positive(42)
-        call assert_true(result, "is_positive(42) should return true")
-
-        result = is_positive(-7)
-        call assert_false(result, "is_positive(-7) should return false")
-    end subroutine test_logical_operations
-
-end module test_module_sample
+end module
