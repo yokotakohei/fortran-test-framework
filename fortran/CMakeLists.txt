@@ -1,11 +1,13 @@
 cmake_minimum_required(VERSION 3.15)
-project(fortest-assertions VERSION 0.2.0 LANGUAGES Fortran)
+project(fortest-assertions VERSION 0.3.0 LANGUAGES Fortran)
 
 # Sources of the library
 set(FORTEST_SOURCES
     src/module_fortest_comparison.f90
     src/module_fortest_ansi.f90
     src/module_fortest_state.f90
+    src/module_fortest_report.f90
+    src/module_fortest_array_assertions.f90
     src/module_fortest_assertions.f90
     src/module_fortest_runner.f90
 )

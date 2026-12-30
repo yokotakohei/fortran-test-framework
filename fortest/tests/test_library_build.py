@@ -11,7 +11,8 @@ from projects import COMPILER, LIBRARY_DIRECTORY, configure, run_tool
 
 # Modules of the library.
 MODULES: set[str] = {
-    "fortest_ansi", "fortest_assertions", "fortest_comparison", "fortest_runner", "fortest_state",
+    "fortest_ansi", "fortest_array_assertions", "fortest_assertions", "fortest_comparison", "fortest_report",
+    "fortest_runner", "fortest_state",
 }
 
 
