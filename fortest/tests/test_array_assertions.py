@@ -26,7 +26,7 @@ from test_assertions import COMMAND_TIMEOUT_SECONDS, COMPILER, OPTIMIZATION_FLAG
 LENGTHS: list[int] = [3, 2, 5, 4, 7, 6, 8]
 RANKS: range = range(1, len(LENGTHS) + 1)
 
-# Size of the stack for the cases with large arrays.
+# Size of the stack for all cases.
 STACK_BYTES: int = 8 * 1024 * 1024
 
 
@@ -118,22 +118,24 @@ class Check:
     texts: tuple[str, ...] = ()
 
 
-def create_group(element: ElementType, rank: int) -> tuple[list[str], list[Check]]:
+def create_group(element: ElementType, rank: int) -> tuple[list[str], list[str], list[Check]]:
     """
     Create the checks of one type and one number of dimensions.
 
     Returns
     -------
-    tuple[list[str], list[Check]]
-        Declarations and first statements of the procedure, and its checks
+    tuple[list[str], list[str], list[Check]]
+        Declarations of the arrays, statements that prepare them, and the checks that use them
     """
     shape: tuple[int, ...] = tuple(LENGTHS[:rank])
     size: int = math.prod(shape)
     colons: str = ", ".join([":"] * rank)
     lengths: str = ", ".join(map(str, shape))
-    start: list[str] = [
+    declarations: list[str] = [
         f"{element.declaration}, allocatable :: actual({colons})",
         f"{element.declaration}, allocatable :: expected({colons})",
+    ]
+    start: list[str] = [
         f"allocate (actual({lengths}), expected({lengths}))",
         f"actual = {element.first}",
         f"expected = {element.first}",
@@ -179,7 +181,7 @@ def create_group(element: ElementType, rank: int) -> tuple[list[str], list[Check
                  f"[{', '.join(map(str, other))}], pad=[{element.first}]), \"t\")"],
                 show_shapes(shape, other),
             ))
-    return start, checks
+    return declarations, start, checks
 
 
 def add_dimensions(case: Case, rank: int) -> Check:
@@ -253,12 +255,12 @@ OTHER_CHECKS: list[Check] = [
     Check("keywords", ['call assert_array_equal(actual=numbers, expected=numbers, test_name="t")']),
 ]
 
-GROUPS: list[tuple[list[str], list[Check]]] = [
+GROUPS: list[tuple[list[str], list[str], list[Check]]] = [
     *(create_group(element, rank) for element in TYPES for rank in RANKS),
-    *(([], VALUE_CHECKS[start:start + 40]) for start in range(0, len(VALUE_CHECKS), 40)),
-    ([], OTHER_CHECKS),
+    *(([], [], VALUE_CHECKS[start:start + 40]) for start in range(0, len(VALUE_CHECKS), 40)),
+    ([], [], OTHER_CHECKS),
 ]
-CHECKS: list[Check] = [check for _, checks in GROUPS for check in checks]
+CHECKS: list[Check] = [check for _, _, checks in GROUPS for check in checks]
 
 # Large arrays, with and without gaps between their elements. Each type is tested with two
 # dimensions, and one type with seven.
@@ -352,14 +354,16 @@ contains
         shifted = numbers
     end subroutine
 
-    subroutine begin(name)
+    subroutine run_check(name, check)
         character(len=*), intent(in) :: name
+        interface
+            subroutine check()
+            end subroutine
+        end interface
 
         print "(A)", "BEGIN " // name
         call reset_stats()
-    end subroutine
-
-    subroutine finish()
+        call check()
         call print_summary(stop_on_failure=.false.)
         print "(A)", "END"
     end subroutine
@@ -381,15 +385,31 @@ def create_sources() -> dict[str, str]:
     Create the source files by their names.
 
     The program executes all checks, or the large case given as its argument. Each group has
-    a file of its own, so that the files can be compiled at the same time.
+    a module of its own, so that the files can be compiled at the same time.
     """
+    # Each check is a procedure of its own. Compilers may reserve the stack for all temporary
+    # arrays of a procedure when it is called, so a procedure with many checks could exhaust it.
+    # run_check is in another file, so that the checks are not merged into their caller.
+    modules: list[str] = []
+    for number, (declarations, start, checks) in enumerate(GROUPS):
+        lines: list[str] = [
+            *start, *(f'call run_check("{check.name}", check_{index})' for index, check in enumerate(checks))
+        ]
+        bodies: list[tuple[str, list[str]]] = [
+            (f"group_{number}", lines), *((f"check_{index}", check.statements) for index, check in enumerate(checks)),
+        ]
+        modules.append(
+            f"module part_{number}\n    use support\n    implicit none\n    private\n\n    public :: group_{number}\n\n"
+            + "".join(f"    {declaration}\n" for declaration in declarations) + "contains\n"
+            + "".join(
+                f"\n    subroutine {name}()\n"
+                + "".join(f"        {break_line(statement)}\n" for statement in statements) + "    end subroutine\n"
+                for name, statements in bodies
+            ) + "end module\n"
+        )
+
+    # The procedures with large arrays are external.
     procedures: list[str] = []
-    for number, (start, checks) in enumerate(GROUPS):
-        lines: list[str] = list(start)
-        for check in checks:
-            lines += [f'call begin("{check.name}")', *check.statements, "call finish()"]
-        body: str = "".join(f"        {break_line(line)}\n" for line in lines)
-        procedures.append(f"\n    subroutine group_{number}()\n{body}    end subroutine\n")
     for element in TYPES:
         procedures.append(create_large_procedure(
             element.name, element.declaration, element.first, element.second, LARGE_LENGTHS
@@ -404,15 +424,17 @@ def create_sources() -> dict[str, str]:
         "        call print_summary(stop_on_failure=.false.)\n"
         for name in LARGE_CASES
     )
-    # The procedures are external, so that no module file must exist before the others.
     sources: dict[str, str] = {"support.f90": SUPPORT_MODULE}
+    for number, module in enumerate(modules):
+        sources[f"part_{number}.f90"] = module
     for number, procedure in enumerate(procedures):
-        sources[f"part_{number}.f90"] = procedure.replace(
+        sources[f"large_{number}.f90"] = procedure.replace(
             "\n        ", "\n        use support\n        implicit none\n        ", 1
         )
+    uses: str = "".join(f"    use part_{number}\n" for number in range(len(GROUPS)))
     sources["main.f90"] = f"""program array_cases
     use support
-    implicit none
+{uses}    implicit none
 
     character(len=100) :: case_name
 
@@ -476,11 +498,13 @@ def executable(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPath
         if exit_code != 0:
             raise RuntimeError(f"The program was not compiled:\n{output[:5000]}")
 
-    # The modules come first. The other files are independent of each other.
+    # Each step needs the modules of the preceding one. The files of the second step are
+    # independent of each other.
     compile_files([*LIBRARY_SOURCES, "support.f90"])
-    names: list[str] = [name for name in sources if name != "support.f90"]
+    names: list[str] = [name for name in sources if name not in ["support.f90", "main.f90"]]
     with ThreadPoolExecutor(COMPILER_COUNT) as executor:
         list(executor.map(compile_files, [names[start::16] for start in range(16)]))
+    compile_files(["main.f90"])
 
     # Link all of them.
     path: Path = directory / "cases.exe"
@@ -496,7 +520,7 @@ def outputs(executable: Path) -> dict[str, str]:
     """
     Run all checks, and return the output of each one by its name.
     """
-    exit_code, output = run_command([executable], executable.parent)
+    exit_code, output = run_command([executable], executable.parent, has_small_stack=True)
     assert exit_code == 0, output[-2000:]
     return dict(re.findall(r"^BEGIN (\S+)\n(.*?)^END$", output, re.M | re.S))
 
