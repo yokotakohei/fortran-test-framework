@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -39,9 +39,9 @@ RESULTS: str = "Results"
 ONLY_POSIX: pytest.MarkDecorator = pytest.mark.skipif(os.name == "nt", reason="needs a POSIX system")
 
 
-def list_processes(directory: Path) -> list[str]:
+def stop_processes(directory: Path) -> list[str]:
     """
-    List the running programs whose command line contains a directory.
+    Stop the programs whose command line contains a directory, and return the command lines.
     """
     if os.name == "nt":
         # A file cannot be deleted while it is executed.
@@ -52,15 +52,18 @@ def list_processes(directory: Path) -> list[str]:
             except PermissionError:
                 running.append(str(path))
         return running
-    completed = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, check=True)
-    return [line for line in decode(completed.stdout).splitlines() if f"{directory}{os.sep}" in line]
+    completed = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, check=True)
+    processes: list[str] = [line for line in decode(completed.stdout).splitlines() if f"{directory}{os.sep}" in line]
+    for process in processes:
+        os.kill(int(process.split()[0]), signal.SIGKILL)
+    return processes
 
 
 def check_nothing_remains(directory: Path) -> None:
     """
     Check that no process and no temporary file of a run in the directory remains.
     """
-    assert list_processes(directory) == []
+    assert stop_processes(directory) == []
     assert list(directory.rglob("fortest-20*")) == []
 
     # fpm may leave files of its own.
@@ -68,7 +71,9 @@ def check_nothing_remains(directory: Path) -> None:
 
 
 @contextmanager
-def start_fortest(directory: Path, *arguments: str, **variables: str) -> Iterator[subprocess.Popen]:
+def start_fortest(
+    directory: Path, output_path: Path, *arguments: str, **variables: str
+) -> Iterator[subprocess.Popen]:
     """
     Start the command, and stop it at the end if it is still running.
 
@@ -76,6 +81,8 @@ def start_fortest(directory: Path, *arguments: str, **variables: str) -> Iterato
     ----------
     directory : Path
         Working directory
+    output_path : Path
+        File for both outputs. A pipe would never end if the command left a process behind
     *arguments : str
         Arguments
     **variables : str
@@ -84,23 +91,36 @@ def start_fortest(directory: Path, *arguments: str, **variables: str) -> Iterato
     Yields
     ------
     subprocess.Popen
-        Command with one pipe for both outputs
+        Command
     """
     # A shell that starts pytest in the background makes it ignore Ctrl+C, and children inherit this.
     options: dict = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
         else {"preexec_fn": lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)}
     )
-    process = subprocess.Popen(
-        get_command(*arguments), cwd=directory, env=create_environment(**variables),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options,
-    )
+    with output_path.open("wb") as file:
+        process = subprocess.Popen(
+            get_command(*arguments), cwd=directory, env=create_environment(**variables),
+            stdout=file, stderr=subprocess.STDOUT, **options,
+        )
     try:
         yield process
     finally:
         if process.poll() is None:
             process.terminate()
-        process.communicate(timeout=30)
+        process.wait(timeout=30)
+        print(decode(output_path.read_bytes())[-5000:])
+
+
+def wait_until(condition: Callable[[], bool], process: subprocess.Popen) -> None:
+    """
+    Wait until a condition holds while a process is running.
+    """
+    end: float = time.monotonic() + COMMAND_TIMEOUT_SECONDS / 2
+    while not condition():
+        assert process.poll() is None, "the command has ended too early"
+        assert time.monotonic() < end, "the command has not reached the expected state"
+        time.sleep(0.05)
 
 
 @pytest.fixture
@@ -529,7 +549,7 @@ def test_timeout_with_cmake(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "Running test_sample.test_endless" in result.output
     assert "Timeout" in result.output
-    assert list_processes(tmp_path) == []
+    assert stop_processes(tmp_path) == []
 
 
 def create_waiting_project(directory: Path) -> Path:
@@ -577,20 +597,17 @@ def test_interruption(tmp_path: Path, temporary: dict[str, str], name: str) -> N
         pytest.skip("this signal does not exist on this system")
     project = create_waiting_project(tmp_path / "project")
     waiting: str = str(next(project.glob("waiting*")))
-    with start_fortest(project, "--report", "report.tsv", WAITING_PROGRAM=waiting, **temporary) as process:
+    output_path: Path = tmp_path / "output.txt"
+    with start_fortest(
+        project, output_path, "--report", "report.tsv", WAITING_PROGRAM=waiting, **temporary
+    ) as process:
         # Wait until the test runs. Only the command itself receives the signal.
-        assert process.stdout is not None
-        output: bytes = b""
-        while b"Running test_sample.test_wait" not in output:
-            line: bytes = process.stdout.readline()
-            assert line, decode(output)
-            output += line
+        wait_until(lambda: b"Running test_sample.test_wait" in output_path.read_bytes(), process)
         time.sleep(0.5)
         process.send_signal(getattr(signal, name))
-        rest: bytes = process.stdout.read()
         process.wait(timeout=30)
-    assert process.returncode == 130, decode(output + rest)
-    assert b"Traceback" not in rest
+    assert process.returncode == 130
+    assert b"Traceback" not in output_path.read_bytes()
     assert not (project / "report.tsv").exists()
     check_nothing_remains(tmp_path)
 
@@ -605,13 +622,12 @@ def test_interrupted_build(tmp_path: Path) -> None:
     compiler: Path = project / "gfortran"
     compiler.write_text(f"#!/bin/sh\ntouch '{project}/started'\nsleep 1000\n")
     compiler.chmod(0o755)
-    with start_fortest(project, "--compiler", str(compiler)) as process:
-        while not (project / "started").exists() and process.poll() is None:
-            time.sleep(0.05)
+    with start_fortest(project, tmp_path / "output.txt", "--compiler", str(compiler)) as process:
+        wait_until((project / "started").exists, process)
         process.send_signal(signal.SIGINT)
         process.wait(timeout=30)
     assert process.returncode == 130
-    assert list_processes(tmp_path) == []
+    assert stop_processes(tmp_path) == []
 
 
 def test_output_is_shown_at_once(tmp_path: Path) -> None:
@@ -620,12 +636,10 @@ def test_output_is_shown_at_once(tmp_path: Path) -> None:
     """
     project = create_waiting_project(tmp_path / "project")
     waiting: str = str(next(project.glob("waiting*")))
-    start: float = time.monotonic()
-    with start_fortest(project, "--timeout", "5", WAITING_PROGRAM=waiting) as process:
-        assert process.stdout is not None
-        for line in process.stdout:
-            if b"Running test_sample.test_wait" in line:
-                start = time.monotonic()
+    output_path: Path = tmp_path / "output.txt"
+    with start_fortest(project, output_path, "--timeout", "5", WAITING_PROGRAM=waiting) as process:
+        wait_until(lambda: b"Running test_sample.test_wait" in output_path.read_bytes(), process)
+        start: float = time.monotonic()
         process.wait(timeout=30)
 
     # The test ran for the whole time after its name was shown.
@@ -676,6 +690,35 @@ def test_other_main_program_with_fpm(tmp_path: Path, registered: str) -> None:
         assert (RESULTS in result.output) == (directory == registered)
         if directory != registered:
             assert "which file is built" in result.output
+
+
+def test_other_order_with_fpm(tmp_path: Path) -> None:
+    """
+    COMMAND-11 A main program with the same names in another order is also another one.
+    """
+    project = create_fpm_project(tmp_path / "project", PASSING + FAILING)
+    write_tests(project / "test" / "unit", FAILING + PASSING)
+    run_tool(project, *get_command("generate", "test/unit"))
+    (project / "fpm.toml").write_text(
+        FPM_MANIFEST + '\n[build]\nauto-tests = false\n\n[[test]]\nname = "fortest_main"\n'
+        'source-dir = "test/unit"\nmain = "fortest_main.f90"\n'
+    )
+    result = run_fortest(project)
+    assert result.exit_code == 2
+    assert "the order" in result.output
+
+
+def test_commands_with_cmake(tmp_path: Path) -> None:
+    """
+    COMMAND-2, COMMAND-9 -v shows the commands, and ctest fails if there are no tests.
+    """
+    result = run_fortest(create_cmake_project(tmp_path / "project"), "-v", "--timeout", "7")
+    assert result.exit_code == 0
+    commands: list[str] = re.findall(r"^\$ (.*)$", result.output, re.M)
+    for command, text in zip(commands, [
+        " --build ", " --show-only=json-v1", " --list", " --output-on-failure --no-tests=error --timeout 7",
+    ], strict=True):
+        assert text in command
 
 
 @pytest.mark.parametrize(("tests", "text"), [

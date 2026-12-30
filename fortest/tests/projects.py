@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -151,12 +152,15 @@ def run_fortest(directory: Path, *arguments: str | Path, **variables: str) -> Re
     Result
         Exit code and output
     """
-    # Merge the outputs, so that messages keep their order.
-    completed = subprocess.run(
-        get_command(*arguments), cwd=directory, env=create_environment(**variables),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=COMMAND_TIMEOUT_SECONDS,
-    )
-    result = Result(completed.returncode, decode(completed.stdout))
+    # Merge the outputs, so that messages keep their order. A pipe would never end if the command
+    # left a process behind.
+    with tempfile.TemporaryFile() as file:
+        completed = subprocess.run(
+            get_command(*arguments), cwd=directory, env=create_environment(**variables),
+            stdout=file, stderr=subprocess.STDOUT, timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+        file.seek(0)
+        result = Result(completed.returncode, decode(file.read()))
     print(result.output[-5000:])
     return result
 
