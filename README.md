@@ -385,10 +385,10 @@ fortest has been tested with:
 
 | System | Compiler | fpm | CMake | Python |
 |---|---|---|---|---|
-| Ubuntu 24.04 | gfortran 13, gfortran 14, ifx 2026.3 | 0.9.0, 0.14.0 | 3.28 | 3.12 |
+| Ubuntu 24.04 | gfortran 13, gfortran 14, ifx 2026.3 | 0.9.0, 0.14.0 | 3.28, 3.31 | 3.12 |
 | Windows 11 | gfortran 12.2 | 0.10.1 | 4.4 (with Ninja) | 3.12 |
 | macOS 15 (arm64) | gfortran 14 | 0.14.0 | 4.5 | 3.12 |
-| Windows Server 2025 | gfortran 15.2 | 0.14.0 | 3.31 (with Ninja) | 3.12 |
+| Windows Server 2025 | gfortran 15.2 | 0.14.0 | 4.5 (with Ninja) | 3.12 |
 
 Not tested: other compilers, ifx on Windows, and shared libraries built by fpm.
 
