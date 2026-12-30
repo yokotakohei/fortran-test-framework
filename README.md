@@ -57,7 +57,7 @@ fortest consists of a Python command and a Fortran library.
 The command needs Python 3.12 or newer:
 
 ```bash
-pip install "git+https://github.com/yokotakohei/fortran-test-framework.git@v0.2.0#subdirectory=fortest"
+pip install "git+https://github.com/yokotakohei/fortran-test-framework.git@v0.3.0#subdirectory=fortest"
 ```
 
 The library is downloaded by fpm or CMake. The next section shows the required settings.
@@ -92,7 +92,7 @@ end module
 name = "sample"
 
 [dev-dependencies]
-fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.2.0" }
+fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.3.0" }
 ```
 
 Run the tests:
@@ -130,7 +130,7 @@ include(FetchContent)
 FetchContent_Declare(
     fortest-assertions
     GIT_REPOSITORY https://github.com/yokotakohei/fortran-test-framework.git
-    GIT_TAG v0.2.0
+    GIT_TAG v0.3.0
     SOURCE_SUBDIR fortran
 )
 FetchContent_MakeAvailable(fortest-assertions)
@@ -207,7 +207,7 @@ An assertion that fails does not end the test. The last argument in this table i
 | Procedure | Succeeds if |
 |---|---|
 | `assert_equal(actual, expected, test_name)` | Two scalars are equal |
-| `assert_array_equal(actual, expected, test_name)` | Two one-dimensional arrays have the same size and equal elements |
+| `assert_array_equal(actual, expected, test_name)` | Two arrays have the same shape and equal elements |
 | `assert_true(condition, test_name)` | The condition is true |
 | `assert_false(condition, test_name)` | The condition is false |
 | `assert_nan(actual, test_name)` | A real scalar is NaN |
@@ -221,6 +221,35 @@ abs(actual - expected) <= max(tol, rtol * abs(expected))
 ```
 
 Without both arguments, `tol` is 1e-6 for `real32` and 1e-12 for `real64`. If only `rtol` is given, `tol` is 0. The default is an absolute tolerance, so give `rtol` for large numbers. NaN is equal to nothing. The real part and the imaginary part of complex numbers are compared separately.
+
+`assert_array_equal` accepts arrays of one to seven dimensions. Both arrays must have the same number of dimensions. Otherwise, the test is not compiled. A failure shows the first different element and the number of different elements.
+
+`test/test_matrix.f90`:
+
+```fortran
+module test_matrix
+    use fortest_assertions, only : assert_array_equal
+    implicit none
+contains
+    !> Rows and columns are exchanged.
+    subroutine test_transpose()
+        integer :: matrix(2, 3)
+
+        matrix = reshape([1, 2, 3, 4, 5, 6], [2, 3])
+        call assert_array_equal(transpose(matrix), reshape([1, 3, 5, 2, 4, 0], [3, 2]), "transpose")
+    end subroutine
+end module
+```
+
+The last expected element is wrong, so the output is:
+
+```text
+Running test_matrix.test_transpose
+[FAIL] transpose
+       Arrays differ at index (3, 2): expected = 0 vs actual = 6 (1 of 6 elements differ)
+```
+
+The index is counted from 1, regardless of the lower bounds of the arrays. The first element is the first one in the memory order of Fortran, in which the leftmost index changes fastest.
 
 ### Skipped tests, known failures, and error stop
 
@@ -392,6 +421,11 @@ fortest has been tested with:
 | Windows Server 2025 | gfortran 15.2 | 0.14.0 | 4.5 (with Ninja) | 3.12 |
 
 Not tested: other compilers, ifx on Windows, and shared libraries built by fpm.
+
+
+## Migration from version 0.2.0
+
+Tests need no changes. Update the command and the library to the same version.
 
 
 ## Migration from version 0.1.0

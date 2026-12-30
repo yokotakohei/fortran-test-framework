@@ -1,5 +1,13 @@
 # Change log
 
+## 0.3.0 (Unreleased)
+
+Tests that were written for version 0.2.0 need no changes, and have the same results.
+
+### Added
+
+- `assert_array_equal` compares arrays of one to seven dimensions. Arrays of different shapes are not equal, even if they have the same number of elements.
+
 ## 0.2.0 (2026-12-30)
 
 **Tests that succeeded with version 0.1.0 may fail with this version.** In most cases, this shows a failure that was overlooked before.

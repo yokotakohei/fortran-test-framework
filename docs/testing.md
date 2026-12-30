@@ -41,6 +41,12 @@ The following cases must be tested with real executables.
 
 These cases must be executed with a main program that is written by hand, and once more with a generated one, except for the timeout.
 
+## Arrays
+
+- `assert_array_equal` must be tested with every combination of type and number of dimensions, because each one is a procedure of its own: equal arrays, different values, and different shapes.
+- The dimensions must have different lengths, so that exchanged subscripts are noticed. The required index must be calculated independently of the library.
+- Arrays with millions of elements, including sections that are not contiguous, must be compared with a stack of 8 MB.
+
 ## Discovery and generation
 
 - A test that is not found is not noticed by its user. For every form of source that cannot be read, the tests must therefore require an error or a warning with the file name and the line number.
