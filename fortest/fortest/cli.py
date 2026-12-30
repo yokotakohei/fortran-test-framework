@@ -4,6 +4,7 @@ Module providing the command line of fortest.
 
 import argparse
 import math
+import stat
 import sys
 from pathlib import Path
 
@@ -244,6 +245,26 @@ def _check_options(options: argparse.Namespace, project: Project) -> None:
             )
 
 
+def _check_report_path(path: Path) -> None:
+    """
+    Check that the report does not replace a link, a device, or a directory.
+
+    Raises
+    ------
+    BuildError
+        If something other than a regular file exists at the path
+    """
+    # The mode is that of a link itself, not of its target.
+    try:
+        mode: int = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise BuildError(f"the report cannot be written to {path}: {error.strerror}") from error
+    if not stat.S_ISREG(mode):
+        raise BuildError(f"{path} is not a regular file. Specify another path with --report")
+
+
 def _create_run_options(options: argparse.Namespace, project: Project) -> RunOptions:
     """
     Convert the options of the command line.
@@ -309,10 +330,12 @@ def _run_fortest(arguments: list[str]) -> int:
             f" To build the tests in another way, run: fortest generate {directory}"
         )
     _check_options(options, project)
+    if options.report is not None:
+        _check_report_path(Path(options.report))
     run_options: RunOptions = _create_run_options(options, project)
     print(f"Build system: {'fpm' if project.is_fpm else 'CMake'} ({project.directory})")
 
-    # A previous report must not be mistaken for the present one. Special files are kept.
+    # A previous report must not be mistaken for the present one.
     if run_options.report_path is not None and run_options.report_path.is_file() and not run_options.is_list:
         try:
             run_options.report_path.unlink()

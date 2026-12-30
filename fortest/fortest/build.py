@@ -35,6 +35,9 @@ _UNSAFE_PROPERTIES: tuple[str, ...] = (
     "DISABLED", "WILL_FAIL", "SKIP_RETURN_CODE", "SKIP_REGULAR_EXPRESSION", "PASS_REGULAR_EXPRESSION",
 )
 
+# Arguments of the main program with which the tests are not run, or a stop looks like a success.
+_UNSAFE_ARGUMENTS: tuple[str, ...] = ("--list", "--no-isolation")
+
 _ADD_TEST_ADVICE: str = (
     "Register the main program in CMakeLists.txt:\n"
     "    enable_testing()\n"
@@ -348,6 +351,9 @@ def _check_registration(ctest: str, directory: Path, names: list[str], options: 
         properties: dict = test["properties"]
         if unsafe := [name for name in _UNSAFE_PROPERTIES if properties.get(name)]:
             problems.append(f"the test {test['name']} has the property {unsafe[0]}, which could hide a failure")
+            continue
+        if unsafe := [argument for argument in _UNSAFE_ARGUMENTS if argument in command]:
+            problems.append(f"the test {test['name']} has the argument {unsafe[0]}, which could hide a failure")
             continue
 
         # Start the program as CTest does.

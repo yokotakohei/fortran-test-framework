@@ -4,9 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fortest"
-version = "0.1.0"
+version = "0.2.0"
 description = "Automated test discovery and execution for Fortran"
-readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 authors = [
@@ -31,6 +30,7 @@ Repository = "https://github.com/yokotakohei/fortran-test-framework"
 
 [tool.setuptools.packages.find]
 where = ["."]
+include = ["fortest", "fortest_cli"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
