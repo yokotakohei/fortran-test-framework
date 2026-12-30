@@ -23,6 +23,12 @@ PYTHON_ROOT: Path = Path(__file__).resolve().parents[1]
 # Directory of the Fortran library, which also has its CMakeLists.txt.
 LIBRARY_DIRECTORY: Path = PYTHON_ROOT.parent / "fortran"
 
+# Its sources in the order of compilation.
+LIBRARY_SOURCES: list[Path] = [
+    LIBRARY_DIRECTORY / "src" / f"module_fortest_{name}.f90"
+    for name in ["comparison", "ansi", "state", "assertions", "runner"]
+]
+
 # Upper limit for one command.
 COMMAND_TIMEOUT_SECONDS: int = 120
 
@@ -195,11 +201,7 @@ def _create_template(build_system: str) -> Path:
     directory: Path = template_root / build_system
     directory.mkdir(exist_ok=True)
     if build_system == "cmake":
-        sources: list[Path] = [
-            LIBRARY_DIRECTORY / "src" / name
-            for name in ["module_fortest_assertions.f90", "module_fortest_runner.f90"]
-        ]
-        run_tool(directory, COMPILER, "-c", *sources)
+        run_tool(directory, COMPILER, "-c", *LIBRARY_SOURCES)
         run_tool(directory, "ar", "rcs", "libassertions.a", *(path.name for path in directory.glob("*.o")))
         return directory
 

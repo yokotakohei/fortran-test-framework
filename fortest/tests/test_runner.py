@@ -19,17 +19,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from projects import LIBRARY_SOURCES
 
 # Compiler under test, and the other one that directives can name.
 COMPILER: str = os.environ.get("FC", "gfortran")
 OTHER_COMPILER: str = {"gfortran": "ifx", "ifx": "gfortran"}[COMPILER]
-
-# Sources of the library, in the order of compilation.
-SOURCE_DIRECTORY: Path = Path(__file__).resolve().parents[2] / "fortran" / "src"
-LIBRARY_SOURCES: list[Path] = [
-    SOURCE_DIRECTORY / "module_fortest_assertions.f90",
-    SOURCE_DIRECTORY / "module_fortest_runner.f90",
-]
 
 # Flags that report every warning and code outside the standard.
 WARNING_FLAGS: dict[str, list[list[str]]] = {

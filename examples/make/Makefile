@@ -22,8 +22,8 @@ SRC_FILES = $(SRC_DIR)/module_sample.f90
 SRC_OBJS = $(BUILD_DIR)/module_sample.o
 
 # fortest-assertions location
-FORTEST_SRC = ../../fortran/src/module_fortest_assertions.f90
-FORTEST_OBJ = $(BUILD_DIR)/module_fortest_assertions.o
+FORTEST_DIR = ../../fortran/src
+FORTEST_OBJ = $(addprefix $(BUILD_DIR)/module_fortest_, comparison.o ansi.o state.o assertions.o)
 
 # Library
 LIB = $(BUILD_DIR)/libsample.a
@@ -35,9 +35,12 @@ all: $(BUILD_DIR) $(LIB)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-# Build fortest assertions module
-$(FORTEST_OBJ): $(FORTEST_SRC) | $(BUILD_DIR)
+# Build fortest assertions module and the modules that it uses
+$(BUILD_DIR)/module_fortest_%.o: $(FORTEST_DIR)/module_fortest_%.f90 | $(BUILD_DIR)
 	$(FC) $(FFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/module_fortest_assertions.o: $(BUILD_DIR)/module_fortest_comparison.o \
+	$(BUILD_DIR)/module_fortest_ansi.o $(BUILD_DIR)/module_fortest_state.o
 
 # Build source module
 $(SRC_OBJS): $(SRC_FILES) | $(BUILD_DIR)

@@ -12,10 +12,7 @@ from pathlib import Path
 
 import projects
 import pytest
-from projects import COMPILER, LIBRARY_DIRECTORY, create_fpm_project
-
-# Source of the public assertion library.
-ASSERTION_SOURCES: list[Path] = [LIBRARY_DIRECTORY / "src" / "module_fortest_assertions.f90"]
+from projects import COMPILER, LIBRARY_SOURCES, create_fpm_project
 
 
 @dataclass(frozen=True)
@@ -101,7 +98,7 @@ def count_assertions(directory: Path, declarations: str, statements: str) -> Ass
     )
 
     # Build it with the sources of the library.
-    projects.run_tool(directory, COMPILER, "-o", "main.exe", *ASSERTION_SOURCES, program_file)
+    projects.run_tool(directory, COMPILER, "-o", "main.exe", *LIBRARY_SOURCES, program_file)
 
     # Run it. The exit code only tells that something failed, so the counts are used.
     completed = subprocess.run(

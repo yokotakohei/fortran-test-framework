@@ -107,4 +107,4 @@ jobs:
           FC: ifx
         run: >-
           python -m pytest -rsx tests/test_assertions.py tests/test_runner.py tests/test_generator.py
-          tests/test_command.py tests/test_missed_failures.py
+          tests/test_command.py tests/test_missed_failures.py tests/test_library_build.py
