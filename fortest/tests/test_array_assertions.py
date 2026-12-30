@@ -9,10 +9,12 @@ The compiler is taken from the environment variable FC (default: gfortran).
 # independently of the library. Cases with large arrays have a process of their own.
 
 import math
+import os
 import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -163,7 +165,7 @@ def create_group(element: ElementType, rank: int) -> tuple[list[str], list[Check
 
     # Two mismatches whose order would be exchanged if the last subscript changed fastest.
     add_mismatch("two", [shape[0] - 1, shape[0]] if rank > 1 else [1, 2])
-    add_mismatch("many", [size - 1, middle, 1])
+    add_mismatch("many", sorted({size - 1, middle, 1}, reverse=True))
 
     # Only one dimension is different. One element more or less must both be noticed.
     for dimension in range(rank):
@@ -312,9 +314,74 @@ LARGE_LENGTHS: list[int] = [1500, 1400]
 LARGE_LENGTHS_RANK_7: list[int] = [20, 16, 8, 8, 8, 4, 4]
 
 
-def create_program() -> str:
+# Values and procedures that all checks use.
+SUPPORT_MODULE: str = """module support
+    use, intrinsic :: iso_fortran_env
+    use, intrinsic :: ieee_arithmetic
+    use fortest_assertions
+    implicit none
+
+    type :: point_type
+        real :: x
+        real :: y
+    end type
+
+    integer, target :: numbers(4, 3)
+    integer, pointer :: selected(:, :)
+    integer :: shifted(-2:1, 5:7)
+    integer :: cube(2, 4, 3)
+    integer :: empty_0_3(0, 3)
+    integer :: empty_3_0(3, 0)
+    type(point_type) :: points(4, 3)
+    ! These are volatile, so that the compiler cannot evaluate them in advance.
+    real(real32), volatile :: nan_real32
+    real(real64), volatile :: nan_real64
+    real(real32), volatile :: infinity_real32
+    real(real64), volatile :: infinity_real64
+contains
+
+    subroutine prepare()
+        integer :: column
+        integer :: row
+
+        nan_real32 = ieee_value(1.0_real32, ieee_quiet_nan)
+        nan_real64 = ieee_value(1.0_real64, ieee_quiet_nan)
+        infinity_real32 = ieee_value(1.0_real32, ieee_positive_inf)
+        infinity_real64 = ieee_value(1.0_real64, ieee_positive_inf)
+        numbers = reshape([((10 * row + column, row = 1, 4), column = 1, 3)], [4, 3])
+        shifted = numbers
+    end subroutine
+
+    subroutine begin(name)
+        character(len=*), intent(in) :: name
+
+        print "(A)", "BEGIN " // name
+        call reset_stats()
+    end subroutine
+
+    subroutine finish()
+        call print_summary(stop_on_failure=.false.)
+        print "(A)", "END"
+    end subroutine
+
+    function create_matrix() result(matrix)
+        integer :: matrix(4, 3)
+
+        matrix = numbers
+    end function
+end module
+"""
+
+# Number of compilers that run at the same time.
+COMPILER_COUNT: int = min(4, os.cpu_count() or 1)
+
+
+def create_sources() -> dict[str, str]:
     """
-    Create the program that executes all checks, or the large case given as its argument.
+    Create the source files by their names.
+
+    The program executes all checks, or the large case given as its argument. Each group has
+    a file of its own, so that the files can be compiled at the same time.
     """
     procedures: list[str] = []
     for number, (start, checks) in enumerate(GROUPS):
@@ -337,67 +404,28 @@ def create_program() -> str:
         "        call print_summary(stop_on_failure=.false.)\n"
         for name in LARGE_CASES
     )
-    return f"""program array_cases
-    use, intrinsic :: iso_fortran_env
-    use, intrinsic :: ieee_arithmetic
-    use fortest_assertions
+    # The procedures are external, so that no module file must exist before the others.
+    sources: dict[str, str] = {"support.f90": SUPPORT_MODULE}
+    for number, procedure in enumerate(procedures):
+        sources[f"part_{number}.f90"] = procedure.replace(
+            "\n        ", "\n        use support\n        implicit none\n        ", 1
+        )
+    sources["main.f90"] = f"""program array_cases
+    use support
     implicit none
 
-    type :: point_type
-        real :: x
-        real :: y
-    end type
-
     character(len=100) :: case_name
-    integer :: column
-    integer :: row
-    integer, target :: numbers(4, 3)
-    integer, pointer :: selected(:, :)
-    integer :: shifted(-2:1, 5:7)
-    integer :: cube(2, 4, 3)
-    integer :: empty_0_3(0, 3)
-    integer :: empty_3_0(3, 0)
-    type(point_type) :: points(4, 3)
-    ! These are volatile, so that the compiler cannot evaluate them in advance.
-    real(real32), volatile :: nan_real32
-    real(real64), volatile :: nan_real64
-    real(real32), volatile :: infinity_real32
-    real(real64), volatile :: infinity_real64
 
-    nan_real32 = ieee_value(1.0_real32, ieee_quiet_nan)
-    nan_real64 = ieee_value(1.0_real64, ieee_quiet_nan)
-    infinity_real32 = ieee_value(1.0_real32, ieee_positive_inf)
-    infinity_real64 = ieee_value(1.0_real64, ieee_positive_inf)
-    numbers = reshape([((10 * row + column, row = 1, 4), column = 1, 3)], [4, 3])
-    shifted = numbers
-
+    call prepare()
     call get_command_argument(1, case_name)
     select case (case_name)
     case ("")
 {calls}{branches}    case default
         error stop 99
     end select
-contains
-
-    subroutine begin(name)
-        character(len=*), intent(in) :: name
-
-        print "(A)", "BEGIN " // name
-        call reset_stats()
-    end subroutine
-
-    subroutine finish()
-        call print_summary(stop_on_failure=.false.)
-        print "(A)", "END"
-    end subroutine
-
-    function create_matrix() result(matrix)
-        integer :: matrix(4, 3)
-
-        matrix = numbers
-    end function
-{"".join(procedures)}end program
+end program
 """
+    return sources
 
 
 def run_command(command: list[str | Path], directory: Path, has_small_stack: bool = False) -> tuple[int, str]:
@@ -436,13 +464,30 @@ def executable(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPath
     Build the program with one set of optimization flags.
     """
     directory: Path = tmp_path_factory.mktemp("arrays")
-    (directory / "cases.f90").write_text(create_program(), encoding="utf-8")
+    sources: dict[str, str] = create_sources()
+    for name, text in sources.items():
+        (directory / name).write_text(text, encoding="utf-8")
+
+    def compile_files(files: list[str | Path]) -> None:
+        """
+        Compile files, and stop at an error.
+        """
+        exit_code, output = run_command([COMPILER, *request.param, "-c", *files], directory)
+        if exit_code != 0:
+            raise RuntimeError(f"The program was not compiled:\n{output[:5000]}")
+
+    # The modules come first. The other files are independent of each other.
+    compile_files([*LIBRARY_SOURCES, "support.f90"])
+    names: list[str] = [name for name in sources if name != "support.f90"]
+    with ThreadPoolExecutor(COMPILER_COUNT) as executor:
+        list(executor.map(compile_files, [names[start::16] for start in range(16)]))
+
+    # Link all of them.
     path: Path = directory / "cases.exe"
-    exit_code, output = run_command(
-        [COMPILER, *request.param, *LIBRARY_SOURCES, "cases.f90", "-o", path], directory
-    )
+    objects: list[str] = [f"{Path(source).stem}.o" for source in [*LIBRARY_SOURCES, *sources]]
+    exit_code, output = run_command([COMPILER, *objects, "-o", path], directory)
     if exit_code != 0:
-        raise RuntimeError(f"The program was not built:\n{output[:5000]}")
+        raise RuntimeError(f"The program was not linked:\n{output[:5000]}")
     return path
 
 

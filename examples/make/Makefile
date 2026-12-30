@@ -16,7 +16,8 @@ BUILD_DIR = build
 TEST_PROGRAM = $(BUILD_DIR)/fortest_main
 
 # Objects in the order of their dependencies.
-FORTEST_OBJECTS = $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,comparison ansi state assertions runner)
+FORTEST_OBJECTS = $(patsubst %,$(BUILD_DIR)/module_fortest_%.o, \
+	comparison ansi state report array_assertions assertions runner)
 OBJECTS = $(BUILD_DIR)/module_sample.o $(FORTEST_OBJECTS) \
 	$(BUILD_DIR)/test_module_sample.o $(BUILD_DIR)/fortest_main.o
 
@@ -39,7 +40,9 @@ $(BUILD_DIR):
 	mkdir -p $@
 
 # A file is compiled after the modules that it uses.
-$(BUILD_DIR)/module_fortest_assertions.o: $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,comparison ansi state)
+$(BUILD_DIR)/module_fortest_report.o: $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,comparison ansi state)
+$(BUILD_DIR)/module_fortest_array_assertions.o: $(BUILD_DIR)/module_fortest_report.o
+$(BUILD_DIR)/module_fortest_assertions.o: $(BUILD_DIR)/module_fortest_array_assertions.o
 $(BUILD_DIR)/module_fortest_runner.o: $(patsubst %,$(BUILD_DIR)/module_fortest_%.o,ansi state)
 $(BUILD_DIR)/test_module_sample.o: $(BUILD_DIR)/module_sample.o $(BUILD_DIR)/module_fortest_assertions.o
 $(BUILD_DIR)/fortest_main.o: $(BUILD_DIR)/test_module_sample.o $(BUILD_DIR)/module_fortest_runner.o

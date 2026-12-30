@@ -6,6 +6,8 @@ set(FORTEST_SOURCES
     src/module_fortest_comparison.f90
     src/module_fortest_ansi.f90
     src/module_fortest_state.f90
+    src/module_fortest_report.f90
+    src/module_fortest_array_assertions.f90
     src/module_fortest_assertions.f90
     src/module_fortest_runner.f90
 )

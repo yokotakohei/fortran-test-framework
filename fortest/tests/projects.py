@@ -27,7 +27,7 @@ LIBRARY_DIRECTORY: Path = PYTHON_ROOT.parent / "fortran"
 # Its sources in the order of compilation.
 LIBRARY_SOURCES: list[Path] = [
     LIBRARY_DIRECTORY / "src" / f"module_fortest_{name}.f90"
-    for name in ["comparison", "ansi", "state", "assertions", "runner"]
+    for name in ["comparison", "ansi", "state", "report", "array_assertions", "assertions", "runner"]
 ]
 
 # Upper limit for one command.
