@@ -1178,10 +1178,16 @@ def test_name_is_shown_before_execution(executable: Path, tmp_path: Path) -> Non
     """
     RUN-12 The heading is shown, although the test is killed without flushing its output.
     """
-    run = execute(executable, tmp_path, "--filter", "test_cases.test_killed")
+    # gfortran writes every line at once to a pipe, but not to a file. Only a file shows a missing flush.
+    output_path: Path = tmp_path / "output.txt"
+    with output_path.open("wb") as file:
+        subprocess.run(
+            [str(executable), "--no-color", "--filter", "test_cases.test_killed"],
+            cwd=tmp_path, stdout=file, stderr=subprocess.DEVNULL, timeout=COMMAND_TIMEOUT_SECONDS,
+        )
 
     # The heading stands before the results.
-    assert remove_colors(run.output).startswith("\ntest_cases.test_killed\n")
+    assert output_path.read_text().startswith("\ntest_cases.test_killed\n")
 
 
 @pytest.mark.parametrize("pattern", ["test_final_", "test_x_fail_error", "test_directive_skip_here"])
