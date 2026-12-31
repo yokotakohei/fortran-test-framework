@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,6 +72,7 @@ FAILURE_RESULTS: set[str] = {"FAIL", "ERROR", "X_PASS"}
 # Statements used in several cases.
 PASSING: str = 'call assert_true(.true., "passing")'
 FAILING: str = 'call assert_true(.false., "failing")'
+UNFINISHED: str = 'write (*, "(A)", advance="no") "unfinished"'
 OPEN_MISSING_FILE: str = 'open (newunit=unit, file="missing/file", status="old")'
 
 
@@ -136,7 +138,7 @@ CASES: list[Case] = [
     Case("writes_pass_label", ['print "(A)", "[PASS] text"', FAILING], "FAIL", 1, 1),
     Case("writes_fail_label", ['print "(A)", "[FAIL] text"', 'print "(A)", "failure"', PASSING], "PASS", 1),
     Case("writes_much", ["do unit = 1, 20000", 'print "(A)", repeat("x", 100)', "end do", PASSING], "PASS", 1),
-    Case("writes_unfinished_line", [PASSING, 'write (*, "(A)", advance="no") "unfinished"'], "PASS", 1),
+    Case("writes_unfinished_line", [PASSING, UNFINISHED], "PASS", 1),
     Case("follows_unfinished_line", [FAILING], "FAIL", 1, 1),
 
     # RESULT-14 reset_stats does not hide a failure.
@@ -393,10 +395,233 @@ SAMPLES: dict[str, list[Case]] = {
         Case("omitted", ["error stop 3"], "SKIP", 0, options='skip="reason of skip"', message="reason of skip"),
         Case("called", ['call skip_test("reason of call")'], "SKIP", 0, message="reason of call"),
     ],
+    # The whole output is compared with DISPLAY. The messages are complete. The names of the failed
+    # assertions of one test must not appear in the next one, which has fewer of them.
+    "display": [
+        Case("described", [PASSING], "PASS", 1,
+             options='description="first" // achar(9) // "second" // new_line("a") // "third"'),
+        Case("eleven", ["do unit = 1, 11", "call assert_true(.false., achar(64 + unit))", "end do"], "FAIL", 11, 11,
+             message="11 of 11 assertions failed"),
+        Case("one", [PASSING, FAILING, UNFINISHED], "FAIL", 2, 1, options='description="Only one fails."',
+             message="1 of 2 assertions failed"),
+        Case("ten", ["do unit = 1, 10", "call assert_true(.false., achar(64 + unit))", "end do"], "FAIL", 10, 10,
+             message="10 of 10 assertions failed"),
+        Case("fifteen", ["do unit = 1, 15", "call assert_true(.false., achar(64 + unit))", "end do"], "FAIL", 15, 15,
+             message="15 of 15 assertions failed"),
+        # Names that look like other records, or that would be divided into several ones.
+        Case("names", ['call assert_true(.false., "")', 'call assert_true(.false., "end 1 1 0")',
+                       'call assert_true(.false., "skip reason")', 'call assert_true(.false., "failure  ")',
+                       'call assert_true(.false., "a" // achar(9) // "b" // new_line("a") // "end 6 5 5")', PASSING],
+             "FAIL", 6, 5, message="5 of 6 assertions failed"),
+        Case("kinds", ['call assert_array_equal([1, 2], [1, 3], "values")',
+                       'call assert_array_equal([1, 2], [1], "sizes")',
+                       'call assert_equal(1.0, 1.0, "tolerance", tol=-1.0)',
+                       'call assert_equal(1, 2, "scalar")'], "FAIL", 4, 4, message="4 of 4 assertions failed"),
+        Case("empty", ["continue"], "FAIL", 0, message="No assertion was executed"),
+        Case("known", [FAILING], "X_FAIL", 1, 1, options='x_fail="known defect"',
+             message="known defect (1 of 1 assertions failed)"),
+        Case("fixed", [PASSING], "X_PASS", 1, options='x_fail="known defect"',
+             message="The test passed, although it is marked as x_fail: known defect"),
+        Case("omitted", [FAILING], "SKIP", 0, options='description="Omitted.", skip="reason of skip"',
+             message="reason of skip"),
+        Case("called", ['call skip_test("reason of call")'], "SKIP", 0, message="reason of call"),
+        Case("last", [PASSING], "PASS", 1),
+    ],
+    # The same for tests that need child processes.
+    "early_ends": [
+        Case("stops", [FAILING, PASSING, 'call assert_true(.false., "second")', "error stop 3"], "ERROR", failures=2,
+             code=3, message="The test ended before its end with exit code 3"),
+        Case("stops_later", ["do unit = 1, 11", "call assert_true(.false., achar(64 + unit))", "end do", "stop"],
+             "ERROR", failures=11, code=0, message="The test ended before its end with exit code 0"),
+        Case("expected_after_failure", [FAILING, "error stop 3"], "FAIL", failures=1, code=3, options=ERROR_STOP,
+             message="1 assertions failed before the end"),
+        # The heading is a line of its own, also if the previous process has not finished its line.
+        Case("unfinished_stop", [PASSING, UNFINISHED, "error stop 3"], "PASS", code=3, options=ERROR_STOP),
+        Case("unfinished_end", [PASSING, UNFINISHED], "PASS", 1),
+        Case("expected", ["error stop 3"], "PASS", code=3, options=ERROR_STOP),
+        Case("unfinished_error", [PASSING, UNFINISHED, "error stop 3"], "ERROR", code=3,
+             message="The test ended before its end with exit code 3"),
+        Case("known", [FAILING, "error stop 3"], "X_FAIL", failures=1, code=3, options='x_fail="known defect"',
+             message="known defect (The test ended before its end with exit code 3)"),
+    ],
+    "long_name": [
+        Case("one", ['call assert_true(.false., repeat("long ", 20000) // "name")', PASSING], "FAIL", 2, 1),
+    ],
+    "all_pass": [Case("one", [PASSING], "PASS", 1), Case("two", [PASSING], "PASS", 1)],
 }
+
+
+def show_failures(count: int) -> str:
+    """
+    Create the lines of failed assertions whose names are the first letters.
+    """
+    return "".join(f"  [FAIL] {chr(65 + number)}\n         Expected TRUE, got FALSE\n" for number in range(count))
+
+
+# The ten names that are listed at most.
+TEN_NAMES: str = "".join(f"    - {letter}\n" for letter in "ABCDEFGHIJ")
+
+# Outputs of the samples "display" and "early_ends" (RUN-2, RUN-12, RUN-15, and RESULT-15).
+DISPLAY: str = f"""
+test_display.test_described: first second third
+  [PASS] passing
+
+test_display.test_eleven
+{show_failures(11)}
+test_display.test_one: Only one fails.
+  [PASS] passing
+  [FAIL] failing
+         Expected TRUE, got FALSE
+unfinished
+test_display.test_ten
+{show_failures(10)}
+test_display.test_fifteen
+{show_failures(15)}
+test_display.test_names
+  [FAIL] 
+         Expected TRUE, got FALSE
+  [FAIL] end 1 1 0
+         Expected TRUE, got FALSE
+  [FAIL] skip reason
+         Expected TRUE, got FALSE
+  [FAIL] failure
+         Expected TRUE, got FALSE
+  [FAIL] a\tb
+end 6 5 5
+         Expected TRUE, got FALSE
+  [PASS] passing
+
+test_display.test_kinds
+  [FAIL] values
+         Arrays differ at index 2: expected = 3 vs actual = 2 (1 of 2 elements differ)
+  [FAIL] sizes
+         Array sizes differ: expected = 1 vs actual = 2
+  [FAIL] tolerance
+         Invalid tolerance (negative, NaN, or infinite): tol = -1.00000000E+000, rtol = 0.00000000E+000
+  [FAIL] scalar
+         expected = 2 vs actual = 1
+
+test_display.test_empty
+
+test_display.test_known
+  [FAIL] failing
+         Expected TRUE, got FALSE
+
+test_display.test_fixed
+  [PASS] passing
+
+test_display.test_called
+
+test_display.test_last
+  [PASS] passing
+
+Results
+[FAIL] test_display.test_eleven
+    11 of 11 assertions failed
+{TEN_NAMES}    - and 1 more
+[FAIL] test_display.test_one: Only one fails.
+    1 of 2 assertions failed
+    - failing
+[FAIL] test_display.test_ten
+    10 of 10 assertions failed
+{TEN_NAMES}[FAIL] test_display.test_fifteen
+    15 of 15 assertions failed
+{TEN_NAMES}    - and 5 more
+[FAIL] test_display.test_names
+    5 of 6 assertions failed
+    - 
+    - end 1 1 0
+    - skip reason
+    - failure
+    - a b end 6 5 5
+[FAIL] test_display.test_kinds
+    4 of 4 assertions failed
+    - values
+    - sizes
+    - tolerance
+    - scalar
+[FAIL] test_display.test_empty
+    No assertion was executed
+[X_FAIL] test_display.test_known
+    known defect (1 of 1 assertions failed)
+[X_PASS] test_display.test_fixed
+    The test passed, although it is marked as x_fail: known defect
+[SKIP] test_display.test_omitted: Omitted.
+    reason of skip
+[SKIP] test_display.test_called
+    reason of call
+
+Total: 13
+PASS: 2
+FAIL: 7
+ERROR: 0
+X_FAIL: 1
+X_PASS: 1
+SKIP: 2
+"""
+EARLY_ENDS: str = f"""
+test_early_ends.test_stops
+  [FAIL] failing
+         Expected TRUE, got FALSE
+  [PASS] passing
+  [FAIL] second
+         Expected TRUE, got FALSE
+
+test_early_ends.test_stops_later
+{show_failures(11)}
+test_early_ends.test_expected_after_failure
+  [FAIL] failing
+         Expected TRUE, got FALSE
+
+test_early_ends.test_unfinished_stop
+  [PASS] passing
+unfinished
+test_early_ends.test_unfinished_end
+  [PASS] passing
+unfinished
+test_early_ends.test_expected
+
+test_early_ends.test_unfinished_error
+  [PASS] passing
+unfinished
+test_early_ends.test_known
+  [FAIL] failing
+         Expected TRUE, got FALSE
+
+Results
+[ERROR] test_early_ends.test_stops
+    The test ended before its end with exit code 3
+    - failing
+    - second
+[ERROR] test_early_ends.test_stops_later
+    The test ended before its end with exit code 0
+{TEN_NAMES}    - and 1 more
+[FAIL] test_early_ends.test_expected_after_failure
+    1 assertions failed before the end
+    - failing
+[ERROR] test_early_ends.test_unfinished_error
+    The test ended before its end with exit code 3
+[X_FAIL] test_early_ends.test_known
+    known defect (The test ended before its end with exit code 3)
+
+Total: 8
+PASS: 3
+FAIL: 1
+ERROR: 3
+X_FAIL: 1
+X_PASS: 0
+SKIP: 0
+"""
 
 # Number of tests of the sample "many".
 MANY_COUNT: int = 1000
+
+
+def remove_colors(output: str) -> str:
+    """
+    Remove the escape sequences of the colors from an output.
+    """
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
 
 
 def create_module(name: str, cases: list[Case]) -> str:
@@ -751,7 +976,7 @@ def check_counts(run: Run, cases: list[Case]) -> None:
         All selected cases
     """
     # Read the last lines, which are the total and one line for each result.
-    output: str = re.sub(r"\x1b\[[0-9;]*m", "", run.output)
+    output: str = remove_colors(run.output)
     counts: dict[str, int] = {
         name: int(count)
         for name, count in re.findall(r"^([A-Z_]+|Total): +(\d+)$", "\n".join(output.splitlines()[-9:]), re.M)
@@ -818,52 +1043,145 @@ def test_each_test_is_executed_once(full_run: Run) -> None:
     """
     RESULT-5, RUN-12 No test is executed twice, and only skipped tests are not executed.
     """
-    # The name ends the line, but may follow an unfinished line of another test.
-    counts: dict[str, int] = {
-        name: full_run.output.count(f"Running {name}\n") for name in EXPECTED
-    }
+    # The heading is a whole line, also after an unfinished line of another test. The results at
+    # the end contain the same lines, but do not show that a test was executed.
+    output: str = remove_colors(full_run.output)
+    headings: list[str] = re.findall(
+        r"^(test_\w+\.test_\w+)(?:: .*)?$", output[:output.rindex("\nResults\n")], re.M
+    )
 
     # skip_test is called by the test itself, so only the directive prevents the execution.
     required: dict[str, int] = {
         name: 0 if case.result == "SKIP" and 'skip="' in case.options else 1
         for name, case in EXPECTED.items()
     }
-    assert counts == required
+    counts: Counter[str] = Counter(headings)
+    assert {name: counts[name] for name in EXPECTED} == required
     assert 0 in required.values()
 
-    # No other test is executed.
-    assert full_run.output.count("Running ") == sum(required.values())
+    # No other test is executed, and the order is that of the list.
+    assert headings == [name for name, count in required.items() if count == 1]
 
 
 def test_shown_results(full_run: Run) -> None:
     """
     RESULT-2, RESULT-7, DIRECTIVE-7 Failures, reasons, and descriptions are shown.
     """
-    output: str = re.sub(r"\x1b\[[0-9;]*m", "", full_run.output)
+    output, results = remove_colors(full_run.output).rsplit("\nResults\n", 1)
 
     # All failed assertions of a test are shown.
     assert "[FAIL] first of two" in output
     assert "[FAIL] second of two" in output
 
-    # The results contain descriptions and reasons.
-    assert re.search(r"^\[PASS\] test_cases\.test_all_pass: ITEM-1 A description\.$", output, re.M)
+    # The heading contains the description, and the results contain the reasons.
+    assert re.search(r"^test_cases\.test_all_pass: ITEM-1 A description\.$", output, re.M)
     for reason in ["reason of skip", "reason of call", "known defect"]:
-        assert reason in output
+        assert reason in results
+
+    # RUN-2 The results contain all tests except for those with PASS, in the order of the list.
+    assert re.findall(r"^\[([A-Z_]+)\] (test_\w+\.test_\w+)$", results, re.M) == [
+        (case.result, name) for name, case in EXPECTED.items() if case.result != "PASS"
+    ]
 
     # The standard error of the tests stays visible.
     assert "noise of another test" in full_run.error_output
     assert "disk is full" in full_run.error_output
 
 
+@pytest.mark.parametrize(("sample", "arguments", "required"), [
+    ("display", [], DISPLAY),
+    ("display", ["--no-isolation"], DISPLAY),
+    ("early_ends", [], EARLY_ENDS),
+], ids=["isolation", "no_isolation", "early_ends"])
+def test_whole_output(
+    executable: Path, tmp_path: Path, sample: str, arguments: list[str], required: str
+) -> None:
+    """
+    RUN-2, RUN-12, RUN-15, RESULT-15 The headings, the assertions, and the results are shown as specified.
+    """
+    run = execute(executable, tmp_path, *arguments, sample=sample)
+    output: str = remove_colors(run.output)
+    if arguments:
+        notice, output = output.split("\n", 1)
+        assert "cannot be detected" in notice
+
+    # A compiler may finish the line itself at the end of a process, which leaves an empty line.
+    if sample == "early_ends":
+        output = output.replace("\nunfinished\n\n", "\nunfinished\n")
+    assert output == required
+
+    # RUN-1, RUN-8 The report and the exit code are not affected by the display.
+    cases: list[Case] = SAMPLES[sample]
+    assert run.report is not None and len(run.report) == len(cases)
+    for row, case in zip(run.report, cases):
+        check_row(row, f"test_{sample}.test_{case.name}", case)
+        assert row[5] == case.message
+    check_counts(run, cases)
+
+
+@pytest.mark.parametrize(("arguments", "count"), [([], 2), (["--filter", "test_two"], 1)], ids=["all", "one"])
+def test_only_passing_tests(executable: Path, tmp_path: Path, arguments: list[str], count: int) -> None:
+    """
+    RUN-2 The counts follow directly if every test has passed.
+    """
+    run = execute(executable, tmp_path, *arguments, sample="all_pass")
+    assert run.exit_code == 0
+    assert remove_colors(run.output).endswith(
+        f"\n  [PASS] passing\n\nResults\nTotal: {count}\nPASS: {count}\nFAIL: 0\nERROR: 0\n"
+        "X_FAIL: 0\nX_PASS: 0\nSKIP: 0\n"
+    )
+
+
+def test_only_one_failing_test(executable: Path, tmp_path: Path) -> None:
+    """
+    RUN-2, RESULT-15 A single selected test is shown with its failed assertion.
+    """
+    run = execute(executable, tmp_path, "--filter", "test_one", sample="display")
+    assert remove_colors(run.output) == """
+test_display.test_one: Only one fails.
+  [PASS] passing
+  [FAIL] failing
+         Expected TRUE, got FALSE
+unfinished
+Results
+[FAIL] test_display.test_one: Only one fails.
+    1 of 2 assertions failed
+    - failing
+
+Total: 1
+PASS: 0
+FAIL: 1
+ERROR: 0
+X_FAIL: 0
+X_PASS: 0
+SKIP: 0
+"""
+
+
+@pytest.mark.parametrize("arguments", [[], ["--no-isolation"]], ids=["isolation", "no_isolation"])
+def test_long_name(executable: Path, tmp_path: Path, arguments: list[str]) -> None:
+    """
+    RESULT-15 The name of an assertion can have any length.
+    """
+    run = execute(executable, tmp_path, *arguments, sample="long_name")
+    name: str = "long " * 20000 + "name"
+    lines: list[str] = remove_colors(run.output).splitlines()
+    assert f"  [FAIL] {name}" in lines
+    assert f"    - {name}" in lines
+    assert run.report is not None
+    check_row(run.report[0], "test_long_name.test_one", SAMPLES["long_name"][0])
+    check_counts(run, SAMPLES["long_name"])
+
+
 @pytest.mark.skipif(IS_WINDOWS, reason="needs a signal that Windows does not have")
 def test_name_is_shown_before_execution(executable: Path, tmp_path: Path) -> None:
     """
-    RUN-12 The name is shown, although the test is killed without flushing its output.
+    RUN-12 The heading is shown, although the test is killed without flushing its output.
     """
     run = execute(executable, tmp_path, "--filter", "test_cases.test_killed")
 
-    # The name stands before the results.
-    assert "test_cases.test_killed" in run.output[: run.output.index("Results")]
+    # The heading stands before the results.
+    assert remove_colors(run.output).startswith("\ntest_cases.test_killed\n")
 
 
 @pytest.mark.parametrize("pattern", ["test_final_", "test_x_fail_error", "test_directive_skip_here"])
@@ -994,20 +1312,22 @@ def test_no_isolation(executable: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("arguments", [[], ["--no-isolation"]], ids=["isolation", "no_isolation"])
-def test_color(executable: Path, tmp_path: Path, arguments: list[str]) -> None:
+@pytest.mark.parametrize("sample", ["one_process", "display"])
+def test_color(executable: Path, tmp_path: Path, arguments: list[str], sample: str) -> None:
     """
     RUN-7 The output is colored, unless NO_COLOR is set or --no-color is given.
     """
     # Execute tests that show passed and failed assertions, and all kinds of messages.
-    colored = execute(executable, tmp_path, *arguments, sample="one_process")
-    by_argument = execute(executable, tmp_path, *arguments, "--no-color", sample="one_process")
+    colored = execute(executable, tmp_path, *arguments, sample=sample)
+    by_argument = execute(executable, tmp_path, *arguments, "--no-color", sample=sample)
     by_variable = execute(
-        executable, tmp_path, *arguments, sample="one_process", environment={"NO_COLOR": "1"}
+        executable, tmp_path, *arguments, sample=sample, environment={"NO_COLOR": "1"}
     )
 
     # Only the escape sequences differ.
     assert "\x1b[" in colored.output
-    assert by_argument.output == re.sub(r"\x1b\[[0-9;]*m", "", colored.output)
+    assert "\x1b" not in by_argument.output
+    assert by_argument.output == remove_colors(colored.output)
     assert by_variable.output == by_argument.output
 
 
@@ -1048,7 +1368,7 @@ def test_unwritable_directory(executable: Path, tmp_path: Path) -> None:
     # With another directory, the tests are executed.
     run = execute(executable, current, *arguments, "--work-directory", str(tmp_path), report_name="")
     assert run.exit_code == 1, run.excerpt
-    assert "[FAIL] " in re.sub(r"\x1b\[[0-9;]*m", "", run.output)
+    assert "[FAIL] " in remove_colors(run.output)
 
 
 def test_unusual_path(executable: Path, tmp_path: Path) -> None:

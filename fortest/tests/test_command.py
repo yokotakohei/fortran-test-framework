@@ -582,7 +582,7 @@ def test_options_of_the_main_program(tmp_path: Path) -> None:
             get_command(*options), cwd=project, env=create_environment(), capture_output=True,
             timeout=COMMAND_TIMEOUT_SECONDS,
         )
-        assert (b"\x1b[" in completed.stdout[completed.stdout.index(b"Running "):]) == is_colored
+        assert (b"\x1b[" in completed.stdout[completed.stdout.index(b"\ntest_sample.test_passing"):]) == is_colored
 
 
 @pytest.mark.parametrize(("statement", "exit_code"), [("stop", 2), ("error stop 3", 3)])
@@ -606,7 +606,7 @@ def test_timeout_with_fpm(tmp_path: Path, temporary: dict[str, str], directive: 
     project = create_fpm_project(tmp_path / "project", PASSING + directive + ENDLESS.strip())
     result = run_fortest(project, "--timeout", "2", "--report", "report.tsv", **temporary)
     assert result.exit_code == 1
-    assert "Running test_sample.test_endless" in result.output
+    assert "\ntest_sample.test_endless\n" in result.output
     assert "2 seconds" in result.output
     assert "report" in result.output.splitlines()[-1]
     assert RESULTS not in result.output
@@ -621,7 +621,7 @@ def test_timeout_with_cmake(tmp_path: Path) -> None:
     project = create_cmake_project(tmp_path / "project", ENDLESS)
     result = run_fortest(project, "--timeout", "1.5")
     assert result.exit_code == 1
-    assert "Running test_sample.test_endless" in result.output
+    assert "\ntest_sample.test_endless\n" in result.output
     assert "Timeout" in result.output
     assert stop_processes(tmp_path) == []
 
@@ -676,7 +676,7 @@ def test_interruption(tmp_path: Path, temporary: dict[str, str], name: str) -> N
         project, output_path, "--report", "report.tsv", WAITING_PROGRAM=waiting, **temporary
     ) as process:
         # Wait until the test runs. Only the command itself receives the signal.
-        wait_until(lambda: b"Running test_sample.test_wait" in output_path.read_bytes(), process)
+        wait_until(lambda: b"\ntest_sample.test_wait" in output_path.read_bytes(), process)
         time.sleep(0.5)
         process.send_signal(getattr(signal, name))
         process.wait(timeout=30)
@@ -712,7 +712,7 @@ def test_output_is_shown_at_once(tmp_path: Path) -> None:
     waiting: str = str(next(project.glob("waiting*")))
     output_path: Path = tmp_path / "output.txt"
     with start_fortest(project, output_path, "--timeout", "5", WAITING_PROGRAM=waiting) as process:
-        wait_until(lambda: b"Running test_sample.test_wait" in output_path.read_bytes(), process)
+        wait_until(lambda: b"\ntest_sample.test_wait" in output_path.read_bytes(), process)
         start: float = time.monotonic()
         process.wait(timeout=30)
 

@@ -27,15 +27,14 @@ end module
 The command `fortest` builds and runs this file. The main program of the tests then shows:
 
 ```text
-Running test_division.test_quotient
-[PASS] 7 / 2
-[PASS] -6 / 3
-Running test_division.test_division_by_zero
+
+test_division.test_quotient: The remainder is ignored.
+  [PASS] 7 / 2
+  [PASS] -6 / 3
+
+test_division.test_division_by_zero: Division by zero stops the program.
 
 Results
-[PASS] test_division.test_quotient: The remainder is ignored.
-[PASS] test_division.test_division_by_zero: Division by zero stops the program.
-
 Total: 2
 PASS: 2
 FAIL: 0
@@ -162,16 +161,18 @@ With CMake, `ctest` shows the results of the single tests only if one of them fa
 If the first assertion wrongly expects 4, the exit code is 1, and the output is:
 
 ```text
-Running test_division.test_quotient
-[FAIL] 7 / 2
-       expected = 4 vs actual = 3
-[PASS] -6 / 3
-Running test_division.test_division_by_zero
+
+test_division.test_quotient: The remainder is ignored.
+  [FAIL] 7 / 2
+         expected = 4 vs actual = 3
+  [PASS] -6 / 3
+
+test_division.test_division_by_zero: Division by zero stops the program.
 
 Results
 [FAIL] test_division.test_quotient: The remainder is ignored.
     1 of 2 assertions failed
-[PASS] test_division.test_division_by_zero: Division by zero stops the program.
+    - 7 / 2
 
 Total: 2
 PASS: 1
@@ -246,9 +247,10 @@ end module
 The last expected element is wrong, so the output is:
 
 ```text
-Running test_matrix.test_transpose
-[FAIL] transpose
-       Arrays differ at index (3, 2): expected = 0 vs actual = 6 (1 of 6 elements differ)
+
+test_matrix.test_transpose: Rows and columns are exchanged.
+  [FAIL] transpose
+         Arrays differ at index (3, 2): expected = 0 vs actual = 6 (1 of 6 elements differ)
 ```
 
 The index is counted from 1, regardless of the lower bounds of the arrays. The first element is the first one in the memory order of Fortran, in which the leftmost index changes fastest.

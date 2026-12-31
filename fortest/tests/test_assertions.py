@@ -501,6 +501,18 @@ def test_summary(executable: Path, case_name: str, passed: int, failed: int) -> 
         assert error_output == ""
 
 
+def test_output_without_runner(executable: Path) -> None:
+    """
+    RUN-15 A main program that calls the assertions itself shows them without indentation.
+    """
+    _, output, _ = execute(executable, "mixed")
+    line: str = "=" * 50
+    assert output == (
+        "[FAIL] first\n       Expected TRUE, got FALSE\n[PASS] second\n[FAIL] third\n"
+        f"       Expected TRUE, got FALSE\n\n{line}\nTotal tests: 3\n[PASS]    1\n[FAIL]    2\n{line}\n"
+    )
+
+
 def test_summary_returns_on_request(executable: Path) -> None:
     """
     ASSERT-15 print_summary returns with stop_on_failure=.false.
