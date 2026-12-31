@@ -49,7 +49,7 @@ include(FetchContent)
 FetchContent_Declare(
     fortest-assertions
     GIT_REPOSITORY https://github.com/yokotakohei/fortran-test-framework.git
-    GIT_TAG v0.3.0
+    GIT_TAG v0.4.0
     SOURCE_SUBDIR fortran
 )
 FetchContent_MakeAvailable(fortest-assertions)
@@ -61,7 +61,7 @@ target_link_libraries(your_target PRIVATE fortest::assertions)
 
 ```toml
 [dev-dependencies]
-fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.3.0" }
+fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.4.0" }
 ```
 
 ## Usage

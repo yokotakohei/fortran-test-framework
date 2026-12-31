@@ -5,8 +5,8 @@ module fortest_runner
     use, intrinsic :: ieee_exceptions, only : ieee_all, ieee_set_flag
     use, intrinsic :: iso_fortran_env, only : compiler_version, error_unit, int64, output_unit
     use fortest_ansi, only : color_green, color_red, color_reset, color_yellow, set_color_enabled
-    use fortest_state, only : append_record, get_skip_reason, get_test_check_count, get_test_failure_count, &
-        is_skip_requested, record_error_text, start_test
+    use fortest_state, only : append_record, end_test, get_skip_reason, get_test_check_count, get_test_failure_count, &
+        get_test_failure_name, is_skip_requested, maximum_name_count, name_type, record_error_text, start_test, to_one_line
     implicit none
     private
 
@@ -74,7 +74,7 @@ module fortest_runner
         character(len=:), allocatable :: name
         !> Procedure to call.
         procedure(test_procedure), pointer, nopass :: run => null()
-        !> Description shown in the results.
+        !> Description shown after the name.
         character(len=:), allocatable :: description
         !> Reason for not executing the test.
         character(len=:), allocatable :: skip
@@ -114,6 +114,8 @@ module fortest_runner
         integer :: check_count = 0
         !> Number of failed assertions.
         integer :: failure_count = 0
+        !> Names of the first failed assertions, as many as there are failures.
+        type(name_type) :: failure_names(maximum_name_count)
         !> Reason given to skip_test. It is allocated only after a call.
         character(len=:), allocatable :: skip_reason
         !> Exit code of a test that ended before its end.
@@ -156,7 +158,7 @@ contains
         character(len=*), intent(in) :: name
         !> Test procedure.
         procedure(test_procedure) :: run
-        !> Description shown in the results.
+        !> Description shown after the name.
         character(len=*), intent(in), optional :: description
         !> Reason for not executing the test.
         character(len=*), intent(in), optional :: skip
@@ -881,7 +883,13 @@ contains
             case ("failure")
                 if (current > 0) then
                     io_status = 0
-                    outcomes(current)%failure_count = outcomes(current)%failure_count + 1
+                    failure_count = outcomes(current)%failure_count + 1
+                    outcomes(current)%failure_count = failure_count
+
+                    ! The name follows after one blank. Later failures are only counted.
+                    if (failure_count <= maximum_name_count) then
+                        outcomes(current)%failure_names(failure_count)%text = line(9:)
+                    end if
                 end if
             case ("skip")
                 if (current > 0) then
@@ -1008,15 +1016,31 @@ contains
     end subroutine
 
 
-    !> Show the name of a test, and call the test.
+    !> Get the name of a test with its description, if there is one.
+    function get_title(test) result(title)
+        !> Test.
+        type(test_type), intent(in) :: test
+        !> Text in the form "name: description".
+        character(len=:), allocatable :: title
+
+        ! A description of several lines would look like several headings or results.
+        title = test%name
+        if (allocated(test%description)) title = title // ": " // to_one_line(test%description)
+    end function
+
+
+    !> Show the heading of a test, and call the test.
     subroutine call_test(test)
         !> Test to call.
         type(test_type), intent(in) :: test
 
-        ! After a timeout or abnormal termination, the last name is the test that was running.
-        print "(A)", "Running " // test%name
+        ! The empty line also ends an unfinished line of the previous test. After a timeout or
+        ! abnormal termination, the last heading is the test that was running.
+        print "(A)", ""
+        print "(A)", get_title(test)
         flush (output_unit)
         call test%run()
+        call end_test()
     end subroutine
 
 
@@ -1028,6 +1052,7 @@ contains
         integer, intent(in) :: selected(:)
         !> Outcomes of all tests. Those of the selected tests are set.
         type(outcome_type), intent(inout) :: outcomes(:)
+        integer :: number
         integer :: position
 
         print "(A)", "Note: abnormal termination cannot be detected with --no-isolation."
@@ -1043,6 +1068,9 @@ contains
                 outcome%is_ended = .true.
                 outcome%check_count = get_test_check_count()
                 outcome%failure_count = get_test_failure_count()
+                do number = 1, min(outcome%failure_count, maximum_name_count)
+                    outcome%failure_names(number)%text = get_test_failure_name(number)
+                end do
                 if (is_skip_requested()) outcome%skip_reason = to_one_line(get_skip_reason())
             end associate
         end do
@@ -1381,7 +1409,7 @@ contains
     end subroutine
 
 
-    !> Show the results and the number of tests for each result.
+    !> Show the tests whose result is not PASS, and the number of tests for each result.
     subroutine show_results(tests, selected, outcomes, is_successful)
         !> All tests.
         type(test_type), intent(in) :: tests(:)
@@ -1393,27 +1421,29 @@ contains
         logical, intent(out) :: is_successful
         character(len=6), parameter :: results(6) = [character(len=6) :: result_pass, result_fail, &
             result_error, result_x_fail, result_x_pass, result_skip]
-        character(len=:), allocatable :: line
         integer :: counts(size(results))
         integer :: kind_number
         integer :: position
 
-        ! Show and count each test.
+        ! Count each test, but show only those that need attention. The others would hide them.
         counts = 0
         print "(A)", ""
         print "(A)", "Results"
         do position = 1, size(selected)
             associate (test => tests(selected(position)), outcome => outcomes(selected(position)))
-                line = get_color(outcome%result) // "[" // outcome%result // "]" // color_reset() // " " // test%name
-                if (allocated(test%description)) line = line // ": " // to_one_line(test%description)
-                print "(A)", line
-                if (len(outcome%message) > 0) print "(A)", "    " // outcome%message
                 where (results == outcome%result) counts = counts + 1
+                if (outcome%result == result_pass) cycle
+                print "(A)", get_color(outcome%result) // "[" // outcome%result // "]" // color_reset() // " " &
+                    // get_title(test)
+                if (len(outcome%message) > 0) print "(A)", "    " // outcome%message
+
+                ! A known failure needs no details.
+                if (outcome%result == result_fail .or. outcome%result == result_error) call show_failures(outcome)
             end associate
         end do
 
         ! Show the counts last, so that they are easy to find.
-        print "(A)", ""
+        if (counts(1) < size(selected)) print "(A)", ""
         print "(A,I0)", "Total: ", size(selected)
         do kind_number = 1, size(results)
             print "(A,I0)", trim(results(kind_number)) // ": ", counts(kind_number)
@@ -1422,6 +1452,22 @@ contains
         ! Count the successes, so that an unknown result is a failure.
         is_successful = sum(counts, mask=results == result_pass .or. results == result_x_fail &
             .or. results == result_skip) == size(selected)
+    end subroutine
+
+
+    !> Show the names of the failed assertions of a test.
+    subroutine show_failures(outcome)
+        !> Outcome of the test.
+        type(outcome_type), intent(in) :: outcome
+        integer :: number
+
+        ! The values are not repeated, because they may be long.
+        do number = 1, min(outcome%failure_count, maximum_name_count)
+            print "(A)", "    - " // outcome%failure_names(number)%text
+        end do
+        if (outcome%failure_count > maximum_name_count) then
+            print "(A)", "    - and " // to_string(outcome%failure_count - maximum_name_count) // " more"
+        end if
     end subroutine
 
 
@@ -1455,21 +1501,5 @@ contains
         ! Write it to a buffer, and remove the blanks.
         write (buffer, "(I0)") value
         string = trim(buffer)
-    end function
-
-
-    !> Replace tabs and line breaks with blanks.
-    pure function to_one_line(text) result(line)
-        !> Text to convert.
-        character(len=*), intent(in) :: text
-        !> Text without tabs and line breaks.
-        character(len=len(text)) :: line
-        integer :: position
-
-        ! These characters separate the columns and the lines of the report.
-        line = text
-        do position = 1, len(line)
-            if (scan(line(position:position), achar(9) // achar(10) // achar(13)) > 0) line(position:position) = " "
-        end do
     end function
 end module fortest_runner
