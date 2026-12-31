@@ -41,6 +41,22 @@ The following cases must be tested with real executables.
 
 These cases must be executed with a main program that is written by hand, and once more with a generated one, except for the timeout.
 
+## Display
+
+The following cases must be tested in addition.
+
+| Case | Required result | Item |
+|---|---|---|
+| The name of a failed assertion is empty, very long, or looks like a record, such as `end 1 1 0` | The result and the counts are not affected | RESULT-15 |
+| More than 10 assertions of a test fail | All are counted, and 10 names are shown | RESULT-15 |
+| A test with fewer failures follows one with many | Only its own names are shown | RESULT-15 |
+
+- The whole standard output must be compared with the required one, with child processes and with `--no-isolation`. Searching for single texts does not notice a heading at the wrong place or a missing test.
+- The number of executions of a test must be counted by the headings before `Results`, because the results at the end contain the same names.
+- The heading must be a line of its own if the output of the previous test does not end with a line break, also if that test ran in another process.
+- The heading must be shown for a test that is killed. This notices a missing `flush`.
+- The output of a main program that calls the assertions itself must be compared as a whole, because it must not be indented.
+
 ## Arrays
 
 - `assert_array_equal` must be tested with every combination of type and number of dimensions, because each one is a procedure of its own: equal arrays, different values, and different shapes.

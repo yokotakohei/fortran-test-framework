@@ -50,7 +50,11 @@ def get_test_output(*command: str | Path, directory: Path, exit_code: int = 0) -
     )
     output: str = decode(completed.stdout)
     assert completed.returncode == exit_code, output + decode(completed.stderr)
-    return output[output.index("Running "):]
+
+    # The build system may write before the main program. The first heading follows an empty line.
+    start = re.search(r"^\n(?=test_\w+\.test_\w+(: .*)?$)", output, re.M)
+    assert start is not None, output
+    return output[start.start():]
 
 
 def test_example_with_fpm(tmp_path: Path) -> None:

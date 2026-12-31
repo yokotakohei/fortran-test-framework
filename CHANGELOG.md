@@ -1,5 +1,18 @@
 # Change log
 
+## 0.4.0 (Unreleased)
+
+Tests need no changes. Their results, the exit codes, the file of `--report`, and the generated `fortest_main.f90` are the same as with version 0.3.0. Only the standard output looks different.
+
+**A script that reads the standard output must be changed.** Use the file of `--report` instead, which contains the results of all tests and has not changed.
+
+### Output that changes
+
+- The name and the description of a test are shown as a heading before its assertions. The lines that started with `Running ` no longer exist.
+- The results of the assertions are indented below the heading. A main program that calls the assertions itself, without `fortest_runner`, shows them as before.
+- The results at the end no longer contain the tests with the result `PASS`, so that failures are easy to find. The numbers of tests are shown as before.
+- The results at the end show the names of the failed assertions, up to 10 for each test.
+
 ## 0.3.0 (2026-12-30)
 
 Tests that were written for version 0.2.0 need no changes, and have the same results.

@@ -3,7 +3,7 @@ module fortest_report
     use, intrinsic :: iso_fortran_env, only : int64, real32, real64
     use fortest_ansi, only : color_green, color_red, color_reset
     use fortest_comparison, only : is_valid_tolerance, to_string
-    use fortest_state, only : record_assertion
+    use fortest_state, only : is_test_running, record_assertion
     implicit none
     private
 
@@ -221,8 +221,8 @@ contains
         character(len=*), intent(in) :: test_name
 
         ! Count it, and show its name.
-        call record_assertion(is_passed=.true.)
-        print "(A)", color_green() // label_pass // color_reset() // trim(test_name)
+        call record_assertion(is_passed=.true., test_name=test_name)
+        print "(A)", get_margin() // color_green() // label_pass // color_reset() // trim(test_name)
     end subroutine
 
 
@@ -234,8 +234,19 @@ contains
         character(len=*), intent(in) :: reason
 
         ! Count it, and show its name and the reason.
-        call record_assertion(is_passed=.false.)
-        print "(A)", color_red() // label_fail // color_reset() // trim(test_name)
-        print "(A)", indentation // reason
+        call record_assertion(is_passed=.false., test_name=test_name)
+        print "(A)", get_margin() // color_red() // label_fail // color_reset() // trim(test_name)
+        print "(A)", get_margin() // indentation // reason
     end subroutine
+
+
+    !> Get the text before the results of assertions.
+    function get_margin() result(margin)
+        !> Two blanks below the heading of a test, or an empty string without fortest_runner.
+        character(len=:), allocatable :: margin
+
+        ! A main program that calls the assertions itself shows no headings.
+        margin = ""
+        if (is_test_running()) margin = "  "
+    end function
 end module fortest_report
