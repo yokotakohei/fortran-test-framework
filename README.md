@@ -44,6 +44,7 @@ X_PASS: 0
 SKIP: 0
 ```
 
+- The name and the description of each test stand before its assertions. The results at the end list only the tests that did not pass. Use `--report` to get the results of all tests.
 - A test that stops, crashes, or executes no assertion is reported as a failure, and the remaining tests are still run.
 - Tests for `error stop`, known failures, and skipped tests are marked by comments.
 - The generated main program is an ordinary source file. Once it exists, the tests can be built and run without Python.
@@ -56,7 +57,7 @@ fortest consists of a Python command and a Fortran library.
 The command needs Python 3.12 or newer:
 
 ```bash
-pip install "git+https://github.com/yokotakohei/fortran-test-framework.git@v0.3.0#subdirectory=fortest"
+pip install "git+https://github.com/yokotakohei/fortran-test-framework.git@v0.4.0#subdirectory=fortest"
 ```
 
 The library is downloaded by fpm or CMake. The next section shows the required settings.
@@ -91,7 +92,7 @@ end module
 name = "sample"
 
 [dev-dependencies]
-fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.3.0" }
+fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.4.0" }
 ```
 
 Run the tests:
@@ -129,7 +130,7 @@ include(FetchContent)
 FetchContent_Declare(
     fortest-assertions
     GIT_REPOSITORY https://github.com/yokotakohei/fortran-test-framework.git
-    GIT_TAG v0.3.0
+    GIT_TAG v0.4.0
     SOURCE_SUBDIR fortran
 )
 FetchContent_MakeAvailable(fortest-assertions)
@@ -183,6 +184,8 @@ X_PASS: 0
 SKIP: 0
 ```
 
+The results show the names of the first 10 failed assertions of each test, and the number of the others. The values stand only below the heading of the test.
+
 The texts of `stop` and `error stop`, such as `ERROR STOP division by zero`, appear in addition, on the standard error.
 
 ### Without the command
@@ -196,7 +199,7 @@ The directory [`examples`](examples) has the same tests as a project for fpm, fo
 
 - Test files have the name `test_*.f90` or `module_test_*.f90`. Those in subdirectories are not run, and cause a warning.
 - A test is a subroutine without arguments, directly in a module, whose name starts with `test_`.
-- The first line of the `!>` comment before a test is its description.
+- The first line of the `!>` comment before a test is its description. It is shown in the heading of the test, before the assertions. The name of an assertion therefore only needs to say how it differs from the others in the same test.
 - Do not write `private` in test modules, because the main program must be able to call the tests. If you need it, add `public :: test_name` for each test.
 - Do not use lines of the preprocessor (`#if`) in test files. They are an error.
 - The names of test modules must not start with `fortest_`.
@@ -361,7 +364,7 @@ fortest generate directory [--check] [--strict]
 | `--compiler`, `--flag` | Compiler and compiler flags (only with fpm) |
 | `--filter TEXT` | Run only the tests whose `module.procedure` contains the text (only with fpm) |
 | `--list` | Show the names of the tests without running them (only with fpm) |
-| `--report FILE` | Write the results as tab-separated text (only with fpm) |
+| `--report FILE` | Write the results of all tests as tab-separated text (only with fpm) |
 | `--no-isolation` | Run all tests in one process, for a debugger (only with fpm) |
 | `--no-color` | Do not color the output (only with fpm). The environment variable `NO_COLOR` has the same effect |
 | `--build-dir DIRECTORY` | Build directory (only with CMake, default: `build`) |
@@ -427,9 +430,9 @@ fortest has been tested with:
 Not tested: other compilers, ifx on Windows, and shared libraries built by fpm.
 
 
-## Migration from version 0.2.0
+## Migration from version 0.2.0 or 0.3.0
 
-Tests need no changes. Update the command and the library to the same version.
+Tests need no changes. Update the command and the library to the same version. Scripts that read the standard output of the tests must be changed, because it looks different since version 0.4.0. Use the file of `--report` instead.
 
 
 ## Migration from version 0.1.0

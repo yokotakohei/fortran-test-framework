@@ -6,7 +6,7 @@ include(FetchContent)
 FetchContent_Declare(
     fortest-assertions
     GIT_REPOSITORY https://github.com/yokotakohei/fortran-test-framework.git
-    GIT_TAG v0.3.0
+    GIT_TAG v0.4.0
     SOURCE_SUBDIR fortran
 )
 FetchContent_MakeAvailable(fortest-assertions)

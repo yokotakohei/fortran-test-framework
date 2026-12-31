@@ -1,4 +1,4 @@
 name = "fortest-example"
 
 [dependencies]
-fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.3.0" }
+fortest-assertions = { git = "https://github.com/yokotakohei/fortran-test-framework.git", tag = "v0.4.0" }

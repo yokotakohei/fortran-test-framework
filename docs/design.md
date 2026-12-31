@@ -28,9 +28,9 @@ The generated file is kept in the repository, so `fpm test` and `ctest` work wit
 |---|---|
 | `fortest_assertions` | Public assertion procedures. The name must not change (COMPAT-1) |
 | `fortest_array_assertions` | `assert_array_equal` for all types and numbers of dimensions. `fortest_assertions` makes it public. The file is generated |
-| `fortest_report` | Procedures that record and show the result of an assertion, and that determine the tolerances |
+| `fortest_report` | Procedures that record and show the result of an assertion, with an indentation while `fortest_runner` runs a test, and that determine the tolerances |
 | `fortest_comparison` | Procedures that compare values and convert them to strings. They must have no side effects |
-| `fortest_state` | State of the running test (number of assertions, number of failures, reason for skipping), and the record file |
+| `fortest_state` | State of the running test (whether it is running, number of assertions, number of failures, names of the first failed assertions, reason for skipping), and the record file |
 | `fortest_ansi` | ANSI escape sequences that color the output, and whether they are used |
 | `fortest_runner` | Receives the list of tests, and runs, judges, and summarizes them |
 
@@ -84,7 +84,7 @@ The first two arguments of `add` are the name `module_name.procedure_name` and t
 
 | Argument | Meaning |
 |---|---|
-| `description` | Description shown in the results |
+| `description` | Description shown after the name in the heading, and in the results at the end |
 | `skip`, `x_fail` | Reason of the directive |
 | `skip_compiler`, `x_fail_compiler` | Condition of the directive, `gfortran` or `ifx` |
 | `error_stop` | `.true.` for an `error_stop` test |
@@ -103,12 +103,29 @@ The registration must be divided into internal procedures, one for each module a
 `error stop` cannot be caught inside Fortran. Therefore, **the main program starts itself as a child process**. It uses `get_command_argument(0, ...)` and `execute_command_line`, so it is written in standard Fortran only.
 
 1. The parent writes the numbers of the tests to run to a temporary file, the record file, and starts a child with the name of this file. The numbers are not passed as arguments, because `--filter` may select any of the tests.
-2. For each test, the child appends "start" and "end" (number of assertions, number of failures) to the record file, and "skip" with the reason before "end" if `skip_test` was called. Whenever an assertion fails, `fortest_state` appends "failure". The failures are therefore known even if the test ends before its end, as RESULT-8 requires. The file must be closed after every write, so that the records survive abnormal termination. `fortest_runner` sets the record file. If it is not set, `fortest_state` writes nothing.
+2. For each test, the child appends "start" and "end" (number of assertions, number of failures) to the record file, and "skip" with the reason before "end" if `skip_test` was called. Whenever an assertion fails, `fortest_state` appends "failure" and the name of the assertion. The failures are therefore known even if the test ends before its end, as RESULT-8 requires. The file must be closed after every write, so that the records survive abnormal termination. `fortest_runner` sets the record file. If it is not set, `fortest_state` writes nothing.
 3. When the child ends, the parent reads the records. If a test has "start" but no "end", it ended before its end. **This is the same even if the exit code is 0.** The number of failures is the number of "failure" records.
 4. If tests remain, the parent starts a child again from the test after the last started one.
 5. After the results of all tests are available, the parent judges and summarizes them. If any is missing, it must be an internal error (exit code 2). The temporary files are placed in a directory that is created in the directory of `--work-directory`.
 
 Normally one child process is enough, and the number increases only when a test ends before its end, or for `error_stop` tests. An `error_stop` test must always be the first test of a new child. If it ends before its end, the standard error of that child then contains only its own output (RESULT-13).
+
+The records of one child look as follows, after the lines with which the parent has started it.
+
+```
+start 1
+failure 7 / 2
+end 1 2 1
+start 2
+skip needs a large file
+end 2 0 0
+```
+
+- The numbers after "end" are those of the test, of its assertions, and of its failed assertions.
+- Every failed assertion must have a "failure" record, because the records are counted. Only the first 10 of a test contain the name (RESULT-15). Later ones are written without it, because a loop may fail many thousand times.
+- The parent must assign names only to the first 10 records of a test, and must only count the others. An empty name therefore needs no distinction from an omitted one.
+- Tabs and line breaks in names and reasons must be replaced with blanks before they are written. Otherwise, a part of a name such as `end 1 1 0` would be read as another record.
+- The names must not be taken from the standard output, because a test may write `[FAIL]` itself. With `--no-isolation`, there is no record file, and `fortest_runner` takes the names from `fortest_state`.
 
 The following must be internal errors, because a failure could be overlooked otherwise.
 
@@ -163,9 +180,10 @@ Notes:
 - If a test changes the current directory, a relative path of the record file becomes invalid, and the run ends with an internal error. An absolute path for `--work-directory` avoids this.
 - `error stop` with a code that is not a constant is not allowed in Fortran 2008. The exit codes must therefore be constants.
 - The parent must `flush` the standard output before starting a child, so that the outputs of the parent and the child are not mixed.
+- The heading of a test is written after an empty line. If the output of the previous test does not end with a line break, this line only ends the unfinished one, and no empty line is visible. Standard Fortran cannot find out whether a line is unfinished.
 - On Windows, `raise` with a signal such as `SIGTERM` ends a program with exit code 3 and without a message, like `error stop 3`. An `error_stop` test without `code` and `message` cannot distinguish them.
 - `mkdir` of Windows also creates missing parent directories. A missing directory of `--work-directory` is therefore created there, instead of being an error.
-- An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by CTest. The test that was running is the last name shown on the standard output (RUN-12). Stopping only the parent leaves the child in the infinite loop, so the whole process group must be stopped. The README must explain this.
+- An infinite loop cannot be stopped in standard Fortran. It is stopped by `--timeout` of the `fortest` command, or by CTest. The test that was running is the one of the last heading on the standard output (RUN-12). Stopping only the parent leaves the child in the infinite loop, so the whole process group must be stopped. The README must explain this.
 
 ## Report file
 
