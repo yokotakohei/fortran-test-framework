@@ -70,7 +70,7 @@ A directive is written as `!@name` in the consecutive comments immediately befor
 - **DIRECTIVE-4** `x_fail` and `skip` must have a reason. Without one, generation must fail with an error.
 - **DIRECTIVE-5** `x_fail` and `skip` may have the condition `compiler=gfortran` or `compiler=ifx`. The condition and the reason are separated by `: `. If the condition does not hold, the test must be treated as if it had no directive. The condition must be evaluated at run time, and the generated file must be the same for all compilers. A text that starts with `compiler=` but does not have this form must make generation fail with an error.
 - **DIRECTIVE-6** An unknown directive, including a misspelled one, must make generation fail with an error. It must not be silently ignored.
-- **DIRECTIVE-7** The first line of the `!>` comment must be shown in the results as the description of the test. Without such a comment, only the procedure name must be shown.
+- **DIRECTIVE-7** The first line of the `!>` comment is the description of the test. It must be shown after the name of the test, in the heading of RUN-12 and in the results of RUN-2 if the test is listed there. Without such a comment, only the name must be shown.
 - **DIRECTIVE-8** A procedure with `error_stop` in its name must be treated as if it had `!@error_stop`, even without the directive.
 - **DIRECTIVE-9** Several directives must be handled in the following order.
   1. If there is a `skip` whose condition holds, the test must not be executed, regardless of the other directives.
@@ -112,6 +112,7 @@ A timeout is not the result of a test. It is a failure of the whole run (COMMAND
 - **RESULT-12** `stop` with a nonzero exit code must be treated in the same way as `error stop`, because some compilers give both the same exit code and the same output. `code` and `message` must be compared in the same way.
 - **RESULT-13** An `error_stop` test must be judged only by the standard error of that test. The output of other tests must not affect it.
 - **RESULT-14** A call of `reset_stats` in a test must not affect the result of the test. Assertions executed before the call must still count.
+- **RESULT-15** In the `Results` at the end, a test with the result `FAIL` or `ERROR` must be shown with the names of its failed assertions, in the order of their execution. At most 10 names must be shown for a test, and the number of the remaining ones.
 
 RESULT-10 depends on the output of the compiler's runtime library, so a runtime error may be missed with an unknown compiler. The README must recommend adding `code` or `message` to `error_stop`.
 
@@ -164,7 +165,7 @@ Array shapes differ: expected = (3, 2) vs actual = (2, 3)         two or more di
 This section specifies the behavior of the main program of the tests, which is the generated one.
 
 - **RUN-1** The exit code must be 0 if the whole run succeeds, 1 if it fails, and 2 for a usage error or an internal error.
-- **RUN-2** The number of tests for each result must be shown at the end. The total must always equal the number of selected tests.
+- **RUN-2** The `Results` at the end must show the tests whose result is not `PASS`, and the number of tests for each result. The total must always equal the number of selected tests.
 - **RUN-3** `--filter string` must run only the tests whose `module_name.procedure_name` contains the string. If there is none, the exit code must be 2.
 - **RUN-4** `--list` must show the names of the tests without running them.
 - **RUN-5** `--no-isolation` must run the tests in one process, without child processes, for use with a debugger. A notice that abnormal termination cannot be detected must be shown first. `error_stop` tests must be skipped, and the reason must be shown.
@@ -174,9 +175,10 @@ This section specifies the behavior of the main program of the tests, which is t
 - **RUN-9** Temporary files used for the run must not remain, whether it succeeds or fails, except when the main program itself is stopped from outside. Simultaneous runs in the same directory must not affect each other.
 - **RUN-10** The program must work even if the path of the executable contains blanks.
 - **RUN-11** Withdrawn.
-- **RUN-12** Before each test starts, `module_name.procedure_name` must be shown on the standard output and flushed. After a timeout or abnormal termination, the last name shown is the test that was running.
+- **RUN-12** Before each test starts, a heading with `module_name.procedure_name` and the description, if there is one, must be shown on the standard output and flushed. After a timeout or abnormal termination, the last heading shown is the test that was running. The heading must be a line of its own, also if the output of the previous test does not end with a line break.
 - **RUN-13** `--work-directory <directory>` must specify where temporary files are placed. If it is omitted, they must be placed in the current directory.
 - **RUN-14** If the file of `--report` already exists, it must be deleted before the first test is executed, so that a previous result is not mistaken for the current one when the run is stopped.
+- **RUN-15** While a test runs, the results of its assertions must be shown below the heading with an indentation. In a main program that does not use `fortest_runner`, they must not be indented.
 
 ## The `fortest` command (COMMAND)
 
