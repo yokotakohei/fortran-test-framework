@@ -1,6 +1,6 @@
 # Change log
 
-## 0.4.0 (Unreleased)
+## 0.4.0 (2026-12-31)
 
 Tests need no changes. Their results, the exit codes, the file of `--report`, and the generated `fortest_main.f90` are the same as with version 0.3.0. Only the standard output looks different.
 
