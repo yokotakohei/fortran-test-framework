@@ -174,7 +174,11 @@ def test_results_with_fpm(tmp_path: Path, temporary: dict[str, str], name: str) 
     result = run_fortest(project, **temporary)
 
     assert result.exit_code == exit_code
-    assert re.search(rf"^\[{label}\] test_sample\.", result.output, re.M)
+
+    # Only a test that did not pass is listed at the end, but every test is counted.
+    results: str = result.output[result.output.index(f"\n{RESULTS}\n"):]
+    assert re.findall(r"^\[([A-Z_]+)\] test_sample\.", results, re.M) == ([] if label == "PASS" else [label])
+    assert f"\n{label}: 1\n" in results
     assert re.search(r"fpm .*project", result.output)
     check_nothing_remains(tmp_path)
 
